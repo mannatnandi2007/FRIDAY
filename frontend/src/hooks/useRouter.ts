@@ -6,6 +6,7 @@ export type AppRoute =
   | '/login'
   | '/signup'
   | '/app'
+  | '/app/chat'
   | '/app/appointments'
   | '/app/history'
   | '/app/intelligence'
@@ -15,6 +16,7 @@ export type AppRoute =
 
 const NAV_TO_ROUTE: Record<NavPageId, AppRoute> = {
   command: '/app',
+  chat: '/app/chat',
   appointments: '/app/appointments',
   history: '/app/history',
   intelligence: '/app/intelligence',
@@ -25,6 +27,7 @@ const NAV_TO_ROUTE: Record<NavPageId, AppRoute> = {
 
 const ROUTE_TO_NAV: Partial<Record<AppRoute, NavPageId>> = {
   '/app': 'command',
+  '/app/chat': 'chat',
   '/app/appointments': 'appointments',
   '/app/history': 'history',
   '/app/intelligence': 'intelligence',
@@ -40,6 +43,7 @@ function normalizePath(raw: string): AppRoute {
     clean === '/login' ||
     clean === '/signup' ||
     clean === '/app' ||
+    clean === '/app/chat' ||
     clean === '/app/appointments' ||
     clean === '/app/history' ||
     clean === '/app/intelligence' ||

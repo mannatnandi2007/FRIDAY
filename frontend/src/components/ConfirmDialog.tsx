@@ -1,6 +1,10 @@
 import { AnimatePresence, motion } from 'motion/react';
 import { AlertTriangle, X } from 'lucide-react';
 import type { ReactNode } from 'react';
+import {
+  MODAL_BACKDROP_VARIANTS,
+  MODAL_PANEL_VARIANTS,
+} from './motion/dashboardVariants';
 
 interface ConfirmDialogProps {
   open: boolean;
@@ -38,21 +42,21 @@ export function ConfirmDialog({
     <AnimatePresence>
       {open && (
         <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: 0.15 }}
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
+          variants={MODAL_BACKDROP_VARIANTS}
+          initial="hidden"
+          animate="visible"
+          exit="exit"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#142030]/60 backdrop-blur-xs"
           role="dialog"
           aria-modal="true"
           aria-labelledby="confirm-dialog-title"
         >
           <motion.div
-            initial={{ opacity: 0, scale: 0.96, y: 8 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.96, y: 8 }}
-            transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-            className="w-full max-w-md rounded-2xl bg-white dark:bg-[#12161f] border border-slate-200 dark:border-white/10 p-6 space-y-4 shadow-2xl"
+            variants={MODAL_PANEL_VARIANTS}
+            initial="hidden"
+            animate="visible"
+            exit="exit"
+            className="w-full max-w-md rounded-2xl bg-[var(--bg-surface-solid)] border border-[var(--border-hairline)] p-6 space-y-4 shadow-2xl"
           >
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-start gap-3">

@@ -11,6 +11,11 @@ from ..repositories.improvement_repository import ImprovementRepository
 from .gemini_service import GeminiService
 
 
+class RegressionCaseSchema(BaseModel):
+    input: str
+    expected_behavior: str
+
+
 class GeneratedProposalSchema(BaseModel):
     title: str
     description: str
@@ -18,7 +23,7 @@ class GeneratedProposalSchema(BaseModel):
     system_tone: str
     hinglish_normalization_hint: str
     rag_top_k: int = Field(default=4, ge=2, le=8)
-    regression_cases: List[Dict[str, str]] = Field(default_factory=list)
+    regression_cases: List[RegressionCaseSchema] = Field(default_factory=list)
 
 
 class ImprovementService:

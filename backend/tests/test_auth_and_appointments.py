@@ -252,3 +252,47 @@ def test_conversations_route_and_mcp_auth_context(client: TestClient, test_db):
         assert False, "Expected AuthorizationError for mismatched user_id"
     except AuthorizationError:
         pass
+
+
+def test_welcome_sequence_onboarding_persistence(client: TestClient, test_db):
+    reg = client.post(
+        "/api/auth/register",
+        json={
+            "name": "First Time User",
+            "email": "firsttime@example.com",
+            "phone": "",
+            "password": "Password123!",
+            "pin": "1234",
+            "preferred_language": "Hinglish",
+        },
+    )
+    assert reg.status_code == 201
+    reg_data = reg.json()
+    assert reg_data["user"]["has_completed_welcome_sequence"] is False
+
+    headers = {"Authorization": f"Bearer {reg_data['access_token']}"}
+    done_resp = client.post("/api/auth/welcome-complete", headers=headers)
+    assert done_resp.status_code == 200
+    assert done_resp.json()["has_completed_welcome_sequence"] is True
+
+    # Idempotent repeat call
+    repeat_resp = client.post("/api/auth/welcome-complete", headers=headers)
+    assert repeat_resp.status_code == 200
+    assert repeat_resp.json()["has_completed_welcome_sequence"] is True
+
+    # Returning login preserves completed status
+    login_resp = client.post(
+        "/api/auth/login",
+        json={"email": "firsttime@example.com", "password": "Password123!"},
+    )
+    assert login_resp.status_code == 200
+    assert login_resp.json()["user"]["has_completed_welcome_sequence"] is True
+
+    # Existing legacy user record lacking field defaults to completed (True)
+    test_db["users"].update_one(
+        {"email": "firsttime@example.com"},
+        {"$unset": {"has_completed_welcome_sequence": ""}},
+    )
+    me_resp = client.get("/api/auth/me", headers=headers)
+    assert me_resp.status_code == 200
+    assert me_resp.json()["has_completed_welcome_sequence"] is True

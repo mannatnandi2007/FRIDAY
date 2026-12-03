@@ -7,7 +7,7 @@ import type { AuthUserProfile } from '../types/friday';
 
 interface LoginPageProps {
   resolvedTheme: 'dark' | 'light';
-  onToggleTheme: () => void;
+  onToggleTheme: (origin?: { x: number; y: number }) => void;
   onNavigate: (route: AppRoute) => void;
   onAuthenticated: (user: AuthUserProfile) => void;
 }

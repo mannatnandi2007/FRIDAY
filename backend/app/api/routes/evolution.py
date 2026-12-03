@@ -4,7 +4,7 @@ from typing import Any, Dict, List
 
 from fastapi import APIRouter, Depends, status
 
-from ...core.security import get_current_user
+from ...core.security import require_admin
 from ...database import get_database
 from ...models.improvement import (
     AgentConfigVersionResponse,
@@ -47,7 +47,7 @@ def _serialize_version(doc: Dict[str, Any]) -> AgentConfigVersionResponse:
 
 @router.get("/failures")
 def list_failures(
-    _current_user: Dict[str, Any] = Depends(get_current_user),
+    _current_user: Dict[str, Any] = Depends(require_admin),
     db: Any = Depends(get_database),
 ) -> Dict[str, List[Dict[str, Any]]]:
     items = ImprovementService(db).list_failures()
@@ -70,7 +70,7 @@ def list_failures(
 
 @router.get("/proposals", response_model=List[ImprovementProposalResponse])
 def list_proposals(
-    _current_user: Dict[str, Any] = Depends(get_current_user),
+    _current_user: Dict[str, Any] = Depends(require_admin),
     db: Any = Depends(get_database),
 ) -> List[ImprovementProposalResponse]:
     return [_serialize_proposal(p) for p in ImprovementService(db).list_proposals()]
@@ -82,7 +82,7 @@ def list_proposals(
     status_code=status.HTTP_201_CREATED,
 )
 def analyze_failures(
-    _current_user: Dict[str, Any] = Depends(get_current_user),
+    _current_user: Dict[str, Any] = Depends(require_admin),
     db: Any = Depends(get_database),
 ) -> ImprovementProposalResponse:
     proposal = ImprovementService(db).generate_proposal_from_failures()
@@ -96,7 +96,7 @@ def analyze_failures(
 def approve_proposal(
     proposal_id: str,
     payload: ProposalReviewRequest,
-    current_user: Dict[str, Any] = Depends(get_current_user),
+    current_user: Dict[str, Any] = Depends(require_admin),
     db: Any = Depends(get_database),
 ) -> ImprovementProposalResponse:
     updated = ImprovementService(db).approve_proposal(
@@ -114,7 +114,7 @@ def approve_proposal(
 def reject_proposal(
     proposal_id: str,
     payload: ProposalReviewRequest,
-    _current_user: Dict[str, Any] = Depends(get_current_user),
+    _current_user: Dict[str, Any] = Depends(require_admin),
     db: Any = Depends(get_database),
 ) -> ImprovementProposalResponse:
     updated = ImprovementService(db).reject_proposal(
@@ -126,7 +126,7 @@ def reject_proposal(
 
 @router.get("/versions", response_model=List[AgentConfigVersionResponse])
 def list_versions(
-    _current_user: Dict[str, Any] = Depends(get_current_user),
+    _current_user: Dict[str, Any] = Depends(require_admin),
     db: Any = Depends(get_database),
 ) -> List[AgentConfigVersionResponse]:
     return [_serialize_version(v) for v in ImprovementService(db).list_versions()]
@@ -135,7 +135,7 @@ def list_versions(
 @router.post("/rollback", response_model=AgentConfigVersionResponse)
 def rollback_version(
     payload: RollbackRequest,
-    _current_user: Dict[str, Any] = Depends(get_current_user),
+    _current_user: Dict[str, Any] = Depends(require_admin),
     db: Any = Depends(get_database),
 ) -> AgentConfigVersionResponse:
     restored = ImprovementService(db).rollback(payload.version)

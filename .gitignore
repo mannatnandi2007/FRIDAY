@@ -1,18 +1,29 @@
+# Environment files
+.env
+.env.*
+!.env.example
+!.env.*.example
+
+# Node
 node_modules/
-frontend/node_modules/
 frontend/dist/
-dist/
-build/
-coverage/
+
+# Python
 backend/.venv/
-backend/__pycache__/
+__pycache__/
 **/__pycache__/
 *.py[cod]
 .pytest_cache/
-.env
-**/.env
-!.env.example
-!frontend/.env.example
-!backend/.env.example
-.DS_Store
+.mypy_cache/
+.ruff_cache/
+
+# Logs and temporary files
 *.log
+*.tmp
+*.bak
+
+# IDE and operating system
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

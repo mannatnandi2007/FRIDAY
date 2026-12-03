@@ -13,7 +13,7 @@ from fastapi import Depends, Header, Request
 
 from ..config import Settings, get_settings
 from ..database import get_database
-from .exceptions import AuthenticationError, FridayError
+from .exceptions import AuthenticationError, AuthorizationError, FridayError
 
 
 def hash_secret(plain: str) -> str:
@@ -106,6 +106,28 @@ def get_current_user(
     if not user:
         raise AuthenticationError("Authenticated user no longer exists.")
     return user
+
+
+def resolve_user_role(
+    user: Dict[str, Any],
+    settings: Optional[Settings] = None,
+) -> str:
+    cfg = settings or get_settings()
+    email = str(user.get("email") or "").strip().lower()
+    if user.get("role") == "admin" or (email and email in cfg.admin_email_set):
+        return "admin"
+    return "user"
+
+
+def require_admin(
+    current_user: Dict[str, Any] = Depends(get_current_user),
+    settings: Settings = Depends(get_settings),
+) -> Dict[str, Any]:
+    if resolve_user_role(current_user, settings=settings) != "admin":
+        raise AuthorizationError(
+            "Administrator access is required for this resource."
+        )
+    return current_user
 
 
 class InMemoryRateLimiter:

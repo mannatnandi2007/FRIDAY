@@ -1,6 +1,0 @@
-{
-  "name": "FRIDAY AI Command Center",
-  "description": "Frontend foundation for FRIDAY, an advanced voice-first AI personal assistant and operations command center built for FastAPI integration.",
-  "requestFramePermissions": ["microphone"],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
-}

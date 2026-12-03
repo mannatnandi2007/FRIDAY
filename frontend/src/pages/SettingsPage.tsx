@@ -2,6 +2,7 @@ import {
   Bell,
   Languages,
   LogOut,
+  Mic,
   Monitor,
   Moon,
   Shield,
@@ -9,7 +10,13 @@ import {
   User,
   Volume2,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { WakeWordStatus } from '../hooks/useWakeWord';
+import {
+  FRIDAY_VOICE_DEFAULTS,
+  selectFridayFemaleVoice,
+  sortVoicesForPicker,
+} from '../utils/voiceConfiguration';
 import type {
   AssistantSettings,
   AuthUserProfile,
@@ -21,6 +28,8 @@ interface SettingsPageProps {
   settings: AssistantSettings;
   onUpdateSettings: (partial: Partial<AssistantSettings>) => void;
   authUser: AuthUserProfile | null;
+  wakeWordStatus: WakeWordStatus;
+  wakeWordError?: string | null;
   onOpenAuth: () => void;
   onLogout: () => void;
   onNotify: (type: 'success' | 'error' | 'info', message: string) => void;
@@ -30,16 +39,30 @@ export function SettingsPage({
   settings,
   onUpdateSettings,
   authUser,
+  wakeWordStatus,
+  wakeWordError,
   onOpenAuth,
   onLogout,
   onNotify,
 }: SettingsPageProps) {
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
+  const [micTesting, setMicTesting] = useState(false);
+  const [micTestLevel, setMicTestLevel] = useState(0);
+  const [micTestNote, setMicTestNote] = useState<string | null>(null);
+  const micTestCleanupRef = useRef<(() => void) | null>(null);
   const [notifPermission, setNotifPermission] = useState<string>(() =>
     typeof window !== 'undefined' && 'Notification' in window
       ? Notification.permission
       : 'unsupported',
   );
+
+  const sortedVoices = useMemo(() => sortVoicesForPicker(voices), [voices]);
+
+  useEffect(() => {
+    return () => {
+      micTestCleanupRef.current?.();
+    };
+  }, []);
 
   useEffect(() => {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
@@ -61,16 +84,94 @@ export function SettingsPage({
     }
     window.speechSynthesis.cancel();
     const text = settings.hinglishMode
-      ? 'Hello! Main FRIDAY hoon. Aapki voice preferences active hain.'
-      : 'Hello. FRIDAY voice preferences are active and ready.';
+      ? 'Namaste! Main FRIDAY hoon. Aapki Indian English voice ready hai.'
+      : 'Hello! I am FRIDAY. Your Indian English voice is active and ready.';
     const utterance = new SpeechSynthesisUtterance(text);
+    const chosen = selectFridayFemaleVoice(
+      voices,
+      settings.browserVoiceUri || undefined,
+      FRIDAY_VOICE_DEFAULTS.lang,
+    );
+    if (chosen) utterance.voice = chosen;
+    utterance.lang = chosen?.lang || FRIDAY_VOICE_DEFAULTS.lang;
     utterance.rate = settings.speakingRate;
-    if (settings.browserVoiceUri) {
-      const match = voices.find((v) => v.voiceURI === settings.browserVoiceUri);
-      if (match) utterance.voice = match;
-    }
+    utterance.pitch = FRIDAY_VOICE_DEFAULTS.pitch;
     window.speechSynthesis.speak(utterance);
-    onNotify('info', 'Playing voice preview.');
+    onNotify(
+      'info',
+      chosen
+        ? `Playing voice preview (${chosen.name} · ${chosen.lang}).`
+        : 'Playing voice preview.',
+    );
+  };
+
+  const handleTestMicrophone = async () => {
+    if (micTesting) {
+      micTestCleanupRef.current?.();
+      return;
+    }
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.mediaDevices?.getUserMedia
+    ) {
+      setMicTestNote('Microphone capture is not supported in this browser.');
+      onNotify('error', 'Microphone capture is not supported in this browser.');
+      return;
+    }
+
+    setMicTesting(true);
+    setMicTestNote('Listening locally for 4 seconds... Speak normally.');
+    setMicTestLevel(0);
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext })
+          .webkitAudioContext;
+      const ctx = AudioCtx ? new AudioCtx() : null;
+      const analyser = ctx ? ctx.createAnalyser() : null;
+      let raf = 0;
+
+      if (ctx && analyser) {
+        analyser.fftSize = 128;
+        const source = ctx.createMediaStreamSource(stream);
+        source.connect(analyser);
+        const data = new Uint8Array(analyser.frequencyBinCount);
+        const tick = () => {
+          analyser.getByteFrequencyData(data);
+          let sum = 0;
+          for (let i = 0; i < data.length; i += 1) sum += data[i];
+          const avg = sum / Math.max(1, data.length) / 255;
+          setMicTestLevel(Math.min(1, avg * 2.4));
+          raf = requestAnimationFrame(tick);
+        };
+        raf = requestAnimationFrame(tick);
+      }
+
+      const cleanup = () => {
+        if (raf) cancelAnimationFrame(raf);
+        stream.getTracks().forEach((t) => t.stop());
+        if (ctx) ctx.close().catch(() => {});
+        setMicTesting(false);
+        setMicTestLevel(0);
+        micTestCleanupRef.current = null;
+      };
+
+      micTestCleanupRef.current = cleanup;
+      window.setTimeout(() => {
+        cleanup();
+        setMicTestNote('Microphone verified locally. No audio was stored or sent.');
+      }, 4000);
+    } catch (err) {
+      setMicTesting(false);
+      const msg =
+        err instanceof Error && err.message.toLowerCase().includes('denied')
+          ? 'Microphone permission denied. Allow mic access in your browser site settings.'
+          : 'Could not access microphone. Check your device connection.';
+      setMicTestNote(msg);
+      onNotify('error', msg);
+    }
   };
 
   const handleToggleNotifications = async (enabled: boolean) => {
@@ -222,8 +323,10 @@ export function SettingsPage({
               }
               className="w-full px-3 py-2 rounded-xl text-sm bg-slate-50 dark:bg-white/[0.04] border border-slate-200 dark:border-white/10"
             >
-              <option value="">Default System Voice</option>
-              {voices.map((v) => (
+              <option value="">
+                Auto (Indian English Female · en-IN)
+              </option>
+              {sortedVoices.map((v) => (
                 <option key={v.voiceURI} value={v.voiceURI}>
                   {v.name} ({v.lang})
                 </option>
@@ -274,6 +377,86 @@ export function SettingsPage({
             className="w-4 h-4 accent-cyan-500 cursor-pointer"
           />
         </label>
+      </section>
+
+      {/* Section 2B: Wake-Word Activation ("Hey FRIDAY") */}
+      <section className="liquid-glass rounded-2xl p-6 space-y-4">
+        <div className="flex items-center justify-between gap-3 pb-3 border-b border-[var(--border-hairline)]">
+          <div className="flex items-center gap-2">
+            <Mic className="w-4 h-4 text-[#732553] dark:text-[#FF5C8D]" />
+            <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+              Hands-Free Wake Word (&ldquo;Hey FRIDAY&rdquo;)
+            </h3>
+          </div>
+          <button
+            type="button"
+            onClick={handleTestMicrophone}
+            className="px-3 py-1.5 rounded-xl text-xs font-medium border border-[var(--border-strong)] hover:border-[#FF5C8D] transition-colors cursor-pointer"
+          >
+            {micTesting ? 'Stop Mic Test' : 'Test Microphone'}
+          </button>
+        </div>
+
+        <label className="flex items-center justify-between gap-4 cursor-pointer">
+          <div>
+            <div className="text-sm font-medium text-slate-900 dark:text-white">
+              Enable Foreground &ldquo;Hey FRIDAY&rdquo; Listening
+            </div>
+            <div className="text-xs text-slate-500 dark:text-slate-400">
+              Opt-in. Requests microphone permission and listens only while
+              FRIDAY is open and visible in your active browser tab.
+            </div>
+          </div>
+          <input
+            type="checkbox"
+            checked={settings.wakeWordEnabled}
+            onChange={(e) =>
+              onUpdateSettings({ wakeWordEnabled: e.target.checked })
+            }
+            className="w-4 h-4 accent-[#FF5C8D] cursor-pointer"
+          />
+        </label>
+
+        <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface-solid)]/70 p-3.5 text-xs space-y-1.5">
+          <div className="flex items-center justify-between">
+            <span className="text-[var(--text-muted)]">Wake Phrase</span>
+            <span className="font-mono-tabular font-semibold text-[var(--text-primary)]">
+              &ldquo;Hey FRIDAY&rdquo;
+            </span>
+          </div>
+          <div className="flex items-center justify-between">
+            <span className="text-[var(--text-muted)]">Microphone Status</span>
+            <span className="font-medium text-[var(--text-primary)]">
+              {wakeWordStatus.replace(/_/g, ' ')}
+            </span>
+          </div>
+          {wakeWordError && (
+            <p className="text-rose-600 dark:text-rose-400 pt-1">
+              {wakeWordError}
+            </p>
+          )}
+        </div>
+
+        {micTesting && (
+          <div className="space-y-1.5">
+            <div className="h-2 w-full rounded-full bg-slate-200 dark:bg-white/10 overflow-hidden">
+              <div
+                className="h-full gradient-strawberry-eggplant transition-all duration-75"
+                style={{ width: `${Math.round(micTestLevel * 100)}%` }}
+              />
+            </div>
+          </div>
+        )}
+        {micTestNote && (
+          <p className="text-xs text-[var(--text-secondary)]">{micTestNote}</p>
+        )}
+
+        <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">
+          Privacy: FRIDAY never records or stores ambient audio and never sends
+          commands to the AI assistant until &ldquo;Hey FRIDAY&rdquo; is
+          detected. Listening automatically pauses when you switch tabs or
+          while FRIDAY is speaking, and stops when you sign out.
+        </p>
       </section>
 
       {/* Section 3: Language */}

@@ -13,6 +13,7 @@ from backend.tests.conftest import register_and_auth_headers
 def test_missing_information_and_booking_workflow(
     client: TestClient, monkeypatch, test_db
 ):
+    monkeypatch.setenv("ADMIN_EMAILS", "agent@example.com")
     headers, _ = register_and_auth_headers(client, email="agent@example.com", pin="1234")
 
     # Mock Gemini structured intent + text responses across turns
@@ -210,6 +211,7 @@ def test_human_escalation_and_knowledge_rag(client: TestClient, test_db):
 def test_evolution_proposal_validation_approval_and_rollback(
     client: TestClient, monkeypatch, test_db
 ):
+    monkeypatch.setenv("ADMIN_EMAILS", "evo@example.com")
     headers, _ = register_and_auth_headers(client, email="evo@example.com")
 
     # Seed a failure record

@@ -1,3 +1,4 @@
+import { motion } from 'motion/react';
 import {
   Activity,
   AlertTriangle,
@@ -20,6 +21,11 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import { AnimatedCounter } from '../components/motion/AnimatedCounter';
+import {
+  STAGGER_CONTAINER_VARIANTS,
+  STAGGER_ITEM_VARIANTS,
+} from '../components/motion/dashboardVariants';
 import {
   AuthRequiredView,
   EmptyStateView,
@@ -178,58 +184,98 @@ export function IntelligencePage({
       {viewState === 'ready' && overview && (
         <>
           {/* Primary KPI Grid */}
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-            <div className="liquid-glass rounded-2xl p-5">
+          <motion.div
+            variants={STAGGER_CONTAINER_VARIANTS}
+            initial="hidden"
+            animate="visible"
+            className="grid grid-cols-2 md:grid-cols-4 gap-4"
+          >
+            <motion.div
+              variants={STAGGER_ITEM_VARIANTS}
+              className="liquid-glass rounded-2xl p-5"
+            >
               <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
                 <span>Total Interactions</span>
-                <Activity className="w-4 h-4 text-cyan-600 dark:text-cyan-400" />
+                <Activity className="w-4 h-4 text-[#732553] dark:text-[#FF5C8D]" />
               </div>
               <div className="mt-2 font-mono-tabular text-2xl font-bold text-slate-900 dark:text-white">
-                {overview.total_calls}
+                <AnimatedCounter value={overview.total_calls} />
               </div>
               <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
                 {overview.total_conversations} sessions
               </div>
-            </div>
+            </motion.div>
 
-            <div className="liquid-glass rounded-2xl p-5">
+            <motion.div
+              variants={STAGGER_ITEM_VARIANTS}
+              className="liquid-glass rounded-2xl p-5"
+            >
               <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
                 <span>Task Completion</span>
                 <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
               </div>
               <div className="mt-2 font-mono-tabular text-2xl font-bold text-slate-900 dark:text-white">
-                {formatMetric(overview.task_completion_rate_pct, '%')}
+                {overview.task_completion_rate_pct !== null &&
+                overview.task_completion_rate_pct !== undefined ? (
+                  <AnimatedCounter
+                    value={overview.task_completion_rate_pct}
+                    decimals={1}
+                    suffix="%"
+                  />
+                ) : (
+                  'Unavailable'
+                )}
               </div>
               <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
                 {overview.successful_task_completions} resolved ·{' '}
                 {overview.failed_tasks} failed
               </div>
-            </div>
+            </motion.div>
 
-            <div className="liquid-glass rounded-2xl p-5">
+            <motion.div
+              variants={STAGGER_ITEM_VARIANTS}
+              className="liquid-glass rounded-2xl p-5"
+            >
               <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
                 <span>Escalation Rate</span>
                 <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400" />
               </div>
               <div className="mt-2 font-mono-tabular text-2xl font-bold text-slate-900 dark:text-white">
-                {escalationRate}
+                {overview.total_calls > 0 ? (
+                  <AnimatedCounter
+                    value={
+                      (overview.escalated_interactions / overview.total_calls) *
+                      100
+                    }
+                    decimals={1}
+                    suffix="%"
+                  />
+                ) : (
+                  escalationRate
+                )}
               </div>
               <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
                 {overview.escalated_interactions} total escalations
               </div>
-            </div>
+            </motion.div>
 
-            <div className="liquid-glass rounded-2xl p-5">
+            <motion.div
+              variants={STAGGER_ITEM_VARIANTS}
+              className="liquid-glass rounded-2xl p-5"
+            >
               <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
                 <span>Average Latency</span>
-                <Gauge className="w-4 h-4 text-cyan-600 dark:text-cyan-400" />
+                <Gauge className="w-4 h-4 text-[#732553] dark:text-[#FF5C8D]" />
               </div>
               <div className="mt-2 font-mono-tabular text-2xl font-bold text-slate-900 dark:text-white">
-                {formatMetric(
-                  overview.average_latency_ms !== null
-                    ? Math.round(overview.average_latency_ms)
-                    : null,
-                  'ms',
+                {overview.average_latency_ms !== null &&
+                overview.average_latency_ms !== undefined ? (
+                  <AnimatedCounter
+                    value={Math.round(overview.average_latency_ms)}
+                    suffix="ms"
+                  />
+                ) : (
+                  'Unavailable'
                 )}
               </div>
               <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
@@ -238,8 +284,8 @@ export function IntelligencePage({
                   ? `${Math.round(overview.p95_latency_ms)}ms`
                   : 'Unavailable (<5 samples)'}
               </div>
-            </div>
-          </div>
+            </motion.div>
+          </motion.div>
 
           {/* Secondary Telemetry Row */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">

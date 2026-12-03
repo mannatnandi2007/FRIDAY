@@ -4,10 +4,12 @@ import { AuthLayout } from '../components/auth/AuthLayout';
 import type { AppRoute } from '../hooks/useRouter';
 import { authApi } from '../services/api/auth.api';
 import type { AuthUserProfile, LanguagePreference } from '../types/friday';
+import { heartbeatAudio } from '../utils/heartbeatAudio';
+import { prepareFemaleVoice } from '../utils/voiceConfiguration';
 
 interface SignupPageProps {
   resolvedTheme: 'dark' | 'light';
-  onToggleTheme: () => void;
+  onToggleTheme: (origin?: { x: number; y: number }) => void;
   onNavigate: (route: AppRoute) => void;
   onAuthenticated: (user: AuthUserProfile) => void;
 }
@@ -71,6 +73,9 @@ export function SignupPage({
     }
 
     setSubmitting(true);
+    // Unlock audio & prepare female voice during the synchronous user submit gesture
+    heartbeatAudio.unlock().catch(() => {});
+    prepareFemaleVoice().catch(() => {});
     try {
       const user = await authApi.register({
         name: name.trim(),

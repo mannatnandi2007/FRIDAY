@@ -13,6 +13,9 @@ from ..core.exceptions import GeminiServiceError
 from ..core.logging import logger
 
 
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
+
+
 def _estimate_gemini_cost_usd(
     prompt_tokens: Optional[int],
     output_tokens: Optional[int],
@@ -30,6 +33,9 @@ class GeminiService:
 
     def is_configured(self) -> bool:
         return bool(self.settings.gemini_api_key)
+
+    def _resolve_model(self) -> str:
+        return (self.settings.gemini_model or DEFAULT_GEMINI_MODEL).strip() or DEFAULT_GEMINI_MODEL
 
     def _get_client(self) -> genai.Client:
         if not self.settings.gemini_api_key:
@@ -68,7 +74,7 @@ class GeminiService:
         start = time.perf_counter()
         try:
             response = client.models.generate_content(
-                model=self.settings.gemini_model,
+                model=self._resolve_model(),
                 contents=prompt,
                 config=types.GenerateContentConfig(
                     system_instruction=system_instruction,
@@ -102,7 +108,7 @@ class GeminiService:
         start = time.perf_counter()
         try:
             response = client.models.generate_content(
-                model=self.settings.gemini_model,
+                model=self._resolve_model(),
                 contents=prompt,
                 config=types.GenerateContentConfig(
                     system_instruction=system_instruction,

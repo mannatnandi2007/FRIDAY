@@ -27,6 +27,9 @@ class UserPreferencesUpdate(BaseModel):
     speaking_rate: Optional[float] = Field(default=None, ge=0.75, le=1.4)
     personality: Optional[Literal["executive_concise", "warm_empathetic", "technical_direct"]] = None
     barge_in_enabled: Optional[bool] = None
+    speech_output_enabled: Optional[bool] = None
+    browser_voice_uri: Optional[str] = Field(default=None, max_length=200)
+    wake_word_enabled: Optional[bool] = None
     theme: Optional[Literal["dark", "light"]] = None
 
 
@@ -35,8 +38,10 @@ class UserProfileResponse(BaseModel):
     name: str
     email: str
     phone: str
+    role: Literal["user", "admin"] = "user"
     preferred_language: str
     preferences: dict
+    has_completed_welcome_sequence: bool = True
     created_at: datetime
     updated_at: datetime
 

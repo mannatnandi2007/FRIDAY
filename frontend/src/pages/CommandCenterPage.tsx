@@ -1,8 +1,7 @@
 import {
-  Activity,
   AlertCircle,
+  ArrowRight,
   Calendar,
-  CheckCircle2,
   Clock,
   Lock,
   MessageSquare,
@@ -11,34 +10,50 @@ import {
   RotateCcw,
   Send,
   ShieldAlert,
+  Sparkles,
   Square,
   Volume2,
   VolumeX,
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AudioWaveform } from '../components/AudioWaveform';
-import { FridayOrb } from '../components/FridayOrb';
-import { analyticsApi } from '../services/api/analytics.api';
+import {
+  DailyBriefing,
+  buildGroundedDailySummary,
+} from '../components/dashboard/DailyBriefing';
+import {
+  ParticleWave,
+  type ParticleWaveMode,
+} from '../components/particles/ParticleWave';
 import { appointmentsApi } from '../services/api/appointments.api';
 import { chatApi } from '../services/api/chat.api';
 import { ApiClientError } from '../services/api/client';
+import {
+  FRIDAY_VOICE_DEFAULTS,
+  loadAvailableVoices,
+  selectFridayFemaleVoice,
+} from '../utils/voiceConfiguration';
 import type {
-  AnalyticsCallRow,
-  AnalyticsOverview,
   Appointment,
   AssistantSettings,
   AuthUserProfile,
   BackendHealthStatus,
+  ConversationSession,
   NavPageId,
   OrbState,
   TranscriptMessage,
 } from '../types/friday';
 
 interface CommandCenterPageProps {
+  mode?: 'dashboard' | 'chat';
   settings: AssistantSettings;
+  resolvedTheme: 'dark' | 'light';
   authUser: AuthUserProfile | null;
   health: BackendHealthStatus | null;
   healthError: boolean;
+  wakeTrigger?: { id: number; inlineCommand?: string } | null;
+  onSpeakingChange?: (speaking: boolean) => void;
+  onManualMicChange?: (active: boolean) => void;
+  onUpdateSettings?: (partial: Partial<AssistantSettings>) => void;
   onOpenAuth: () => void;
   onNavigate: (page: NavPageId) => void;
   onNotify: (type: 'success' | 'error' | 'info', message: string) => void;
@@ -73,17 +88,37 @@ function getGreeting(hour: number): string {
 
 function resolveSpeechLang(settings: AssistantSettings): string {
   if (settings.languagePreference === 'Hindi') return 'hi-IN';
-  if (settings.languagePreference === 'Hinglish' || settings.hinglishMode) {
-    return 'en-IN';
+  return 'en-IN';
+}
+
+function toConsumerFriendlyError(err: unknown): string {
+  if (err instanceof ApiClientError) {
+    const status = err.status ?? 0;
+    if (status === 401) {
+      return 'Your session has expired. Please sign in again.';
+    }
+    if (status === 403) {
+      return 'You do not have permission to perform this action.';
+    }
+    if (status >= 500 || /gemini|api|404|503|timeout/i.test(err.message)) {
+      return 'FRIDAY is temporarily unable to respond. Please try again.';
+    }
+    return err.message;
   }
-  return 'en-US';
+  return 'FRIDAY is temporarily unable to respond. Please try again.';
 }
 
 export function CommandCenterPage({
+  mode = 'dashboard',
   settings,
+  resolvedTheme,
   authUser,
   health,
   healthError,
+  wakeTrigger,
+  onSpeakingChange,
+  onManualMicChange,
+  onUpdateSettings,
   onOpenAuth,
   onNavigate,
   onNotify,
@@ -100,24 +135,46 @@ export function CommandCenterPage({
   const [sessionId, setSessionId] = useState<string | undefined>(undefined);
   const [pendingConfirmation, setPendingConfirmation] = useState(false);
   const [inlinePin, setInlinePin] = useState('');
-  const [lastToolStatus, setLastToolStatus] = useState<string | null>(null);
 
   const [transcript, setTranscript] = useState<TranscriptMessage[]>([]);
   const [inputValue, setInputValue] = useState('');
   const [isSending, setIsSending] = useState(false);
 
-  const [overview, setOverview] = useState<AnalyticsOverview | null>(null);
   const [pendingAppointments, setPendingAppointments] = useState<Appointment[]>(
     [],
   );
-  const [recentCalls, setRecentCalls] = useState<AnalyticsCallRow[]>([]);
+  const [recentConversations, setRecentConversations] = useState<
+    ConversationSession[]
+  >([]);
   const [metricsLoading, setMetricsLoading] = useState(false);
+  const [summaryTriggerId, setSummaryTriggerId] = useState(0);
 
   const transcriptEndRef = useRef<HTMLDivElement | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
   const rafRef = useRef<number>(0);
+  const ttsEnvelopeTimerRef = useRef<number | null>(null);
+  const lastWakeIdRef = useRef<number>(0);
+
+  // Notify parent wake-word controller about speaking & manual mic state
+  useEffect(() => {
+    onSpeakingChange?.(isSpeakingTts);
+  }, [isSpeakingTts, onSpeakingChange]);
+
+  useEffect(() => {
+    onManualMicChange?.(micActive);
+  }, [micActive, onManualMicChange]);
+
+  // Reset conversation when switching into New Chat mode
+  useEffect(() => {
+    if (mode === 'chat') {
+      setSessionId(undefined);
+      setTranscript([]);
+      setPendingConfirmation(false);
+      setInlinePin('');
+    }
+  }, [mode]);
 
   // Live clock
   useEffect(() => {
@@ -125,28 +182,25 @@ export function CommandCenterPage({
     return () => window.clearInterval(id);
   }, []);
 
-  // Load real dashboard metrics & recent activity when authenticated
+  // Load real consumer schedule & conversations when authenticated
   const loadDashboardData = useCallback(async () => {
     if (!authUser) {
-      setOverview(null);
       setPendingAppointments([]);
-      setRecentCalls([]);
+      setRecentConversations([]);
       return;
     }
     setMetricsLoading(true);
     try {
-      const [ov, appts, calls] = await Promise.all([
-        analyticsApi.getOverview(),
+      const [appts, convs] = await Promise.all([
         appointmentsApi.list(),
-        analyticsApi.getCalls(),
+        chatApi.listHistory(),
       ]);
-      setOverview(ov);
       setPendingAppointments(
         appts.filter((a) => a.status !== 'cancelled'),
       );
-      setRecentCalls(calls.slice(0, 5));
+      setRecentConversations(convs.slice(0, 4));
     } catch {
-      // Keep metrics empty if unavailable
+      // Keep empty if unavailable
     } finally {
       setMetricsLoading(false);
     }
@@ -163,6 +217,10 @@ export function CommandCenterPage({
   }, [transcript, liveInterim, settings.transcriptAutoScroll]);
 
   const stopSpeaking = useCallback(() => {
+    if (ttsEnvelopeTimerRef.current) {
+      window.clearInterval(ttsEnvelopeTimerRef.current);
+      ttsEnvelopeTimerRef.current = null;
+    }
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
     }
@@ -204,7 +262,7 @@ export function CommandCenterPage({
   }, [stopMicrophoneCapture, stopSpeaking]);
 
   const speakResponse = useCallback(
-    (text: string, requiresConfirmation: boolean) => {
+    async (text: string, requiresConfirmation: boolean) => {
       if (!settings.speechOutputEnabled) return;
       if (authUser) {
         chatApi
@@ -218,26 +276,50 @@ export function CommandCenterPage({
       if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
         return;
       }
+      const voices = await loadAvailableVoices(400);
+      const speechLang = resolveSpeechLang(settings);
+      const selectedVoice = selectFridayFemaleVoice(
+        voices,
+        settings.browserVoiceUri || undefined,
+        speechLang.split('-')[0],
+      );
+
       window.speechSynthesis.cancel();
       const utterance = new SpeechSynthesisUtterance(text);
+      if (selectedVoice) utterance.voice = selectedVoice;
       utterance.rate = settings.speakingRate;
-      utterance.lang = resolveSpeechLang(settings);
-      if (settings.browserVoiceUri) {
-        const voices = window.speechSynthesis.getVoices();
-        const match = voices.find((v) => v.voiceURI === settings.browserVoiceUri);
-        if (match) utterance.voice = match;
-      }
+      utterance.pitch = FRIDAY_VOICE_DEFAULTS.pitch;
+      utterance.lang = speechLang;
       utterance.onstart = () => {
         setIsSpeakingTts(true);
         setOrbState('speaking');
-        setAudioLevel(0.65);
+        setAudioLevel(0.55);
+        let tick = 0;
+        if (ttsEnvelopeTimerRef.current) {
+          window.clearInterval(ttsEnvelopeTimerRef.current);
+        }
+        ttsEnvelopeTimerRef.current = window.setInterval(() => {
+          tick += 1;
+          setAudioLevel(0.42 + 0.36 * Math.abs(Math.sin(tick * 0.65)));
+        }, 75);
+      };
+      utterance.onboundary = () => {
+        setAudioLevel(0.84);
       };
       utterance.onend = () => {
+        if (ttsEnvelopeTimerRef.current) {
+          window.clearInterval(ttsEnvelopeTimerRef.current);
+          ttsEnvelopeTimerRef.current = null;
+        }
         setIsSpeakingTts(false);
         setOrbState(requiresConfirmation ? 'action_required' : 'idle');
         setAudioLevel(0);
       };
       utterance.onerror = () => {
+        if (ttsEnvelopeTimerRef.current) {
+          window.clearInterval(ttsEnvelopeTimerRef.current);
+          ttsEnvelopeTimerRef.current = null;
+        }
         setIsSpeakingTts(false);
         setOrbState(requiresConfirmation ? 'action_required' : 'idle');
         setAudioLevel(0);
@@ -262,7 +344,6 @@ export function CommandCenterPage({
       setMicError(null);
       setIsSending(true);
       setOrbState('processing');
-      setLastToolStatus(null);
 
       const userMsg: TranscriptMessage = {
         id: `usr-${Date.now()}`,
@@ -275,6 +356,35 @@ export function CommandCenterPage({
       };
       setTranscript((prev) => [...prev, userMsg]);
       setInputValue('');
+
+      // Handle daily summary requests directly from real user data
+      if (
+        !confirmAction &&
+        /\b(daily\s+summary|summarize\s+my\s+day|brief\s+me\s+on\s+my\s+day|my\s+day\s+summary)\b/i.test(
+          prompt,
+        )
+      ) {
+        const firstName = authUser.name.trim().split(/\s+/)[0] || 'there';
+        const summary = buildGroundedDailySummary(
+          firstName,
+          pendingAppointments,
+          recentConversations,
+        );
+        const assistantMsg: TranscriptMessage = {
+          id: `ast-${Date.now()}`,
+          role: 'assistant',
+          content: summary.text,
+          timestamp: new Date().toLocaleTimeString([], {
+            hour: '2-digit',
+            minute: '2-digit',
+          }),
+        };
+        setTranscript((prev) => [...prev, assistantMsg]);
+        setSummaryTriggerId((n) => n + 1);
+        setOrbState('idle');
+        setIsSending(false);
+        return;
+      }
 
       const startTime = performance.now();
       try {
@@ -291,10 +401,6 @@ export function CommandCenterPage({
         if (res.session_id) setSessionId(res.session_id);
         setPendingConfirmation(Boolean(res.confirmation_required));
         if (!res.confirmation_required) setInlinePin('');
-
-        if (res.action_status && res.action_status !== 'none') {
-          setLastToolStatus(`${res.intent} · ${res.action_status}`);
-        }
 
         const assistantMsg: TranscriptMessage = {
           id: `ast-${Date.now()}`,
@@ -314,10 +420,7 @@ export function CommandCenterPage({
         loadDashboardData();
       } catch (err) {
         setOrbState('error');
-        const msg =
-          err instanceof ApiClientError
-            ? err.message
-            : 'Unable to reach FRIDAY backend.';
+        const msg = toConsumerFriendlyError(err);
         setTranscript((prev) => [
           ...prev,
           {
@@ -342,6 +445,8 @@ export function CommandCenterPage({
       loadDashboardData,
       onNotify,
       onOpenAuth,
+      pendingAppointments,
+      recentConversations,
       sessionId,
       settings.hinglishMode,
       settings.languagePreference,
@@ -480,6 +585,17 @@ export function CommandCenterPage({
     }
   };
 
+  // Handle "Hey FRIDAY" wake-word triggers
+  useEffect(() => {
+    if (!wakeTrigger || wakeTrigger.id === lastWakeIdRef.current) return;
+    lastWakeIdRef.current = wakeTrigger.id;
+    if (wakeTrigger.inlineCommand) {
+      sendCommand(wakeTrigger.inlineCommand);
+    } else if (!micActive) {
+      startMicrophoneCapture();
+    }
+  });
+
   const formattedDate = now.toLocaleDateString([], {
     weekday: 'long',
     month: 'short',
@@ -503,23 +619,28 @@ export function CommandCenterPage({
       {/* Contextual Greeting & Status Header */}
       <section className="liquid-glass rounded-2xl p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h2 className="font-display text-lg sm:text-xl font-bold text-slate-900 dark:text-white">
+          <h2 className="font-display text-xl sm:text-2xl font-bold text-[var(--text-primary)]">
             {getGreeting(now.getHours())}
-            {authUser ? `, ${authUser.name.split(' ')[0]}` : ''}
+            {authUser ? `, ${authUser.name.split(' ')[0]}.` : '.'}
           </h2>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-            {formattedDate} · {formattedTime} · {settings.languagePreference}
+          <p className="text-xs sm:text-sm text-[var(--text-secondary)] mt-1">
+            {mode === 'chat'
+              ? 'Start a fresh conversation — type or tap the mic to ask FRIDAY.'
+              : 'What would you like to get done today?'}{' '}
+            <span className="text-[var(--text-muted)]">
+              · {formattedDate} · {formattedTime}
+            </span>
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-white/10 bg-white/70 dark:bg-white/[0.03] text-xs font-medium">
+          <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface-solid)]/80 text-xs font-medium">
             <span
               className={`w-2 h-2 rounded-full ${
                 healthError
                   ? 'bg-rose-500'
                   : !health
-                    ? 'bg-slate-400 animate-pulse'
+                    ? 'bg-[#85A3B2] animate-pulse'
                     : health.status === 'healthy'
                       ? 'bg-emerald-500'
                       : 'bg-amber-500'
@@ -532,7 +653,7 @@ export function CommandCenterPage({
             <button
               type="button"
               onClick={onOpenAuth}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium bg-cyan-600 text-white hover:bg-cyan-500 dark:bg-cyan-500 dark:text-slate-950 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium gradient-strawberry-eggplant text-white hover:opacity-95 transition-opacity cursor-pointer"
             >
               <Lock className="w-3.5 h-3.5" />
               Sign In
@@ -541,25 +662,76 @@ export function CommandCenterPage({
         </div>
       </section>
 
+      {/* Daily Briefing ("Your Day with FRIDAY") on Dashboard */}
+      {mode === 'dashboard' && authUser && (
+        <DailyBriefing
+          userName={authUser.name}
+          appointments={pendingAppointments}
+          conversations={recentConversations}
+          loading={metricsLoading}
+          isSpeaking={isSpeakingTts}
+          speechEnabled={settings.speechOutputEnabled}
+          externalTriggerId={summaryTriggerId}
+          onSpeakText={(text) => speakResponse(text, false)}
+          onStopSpeaking={stopSpeaking}
+          onQuickPrompt={(prompt) => sendCommand(prompt)}
+        />
+      )}
+
       {/* Main Voice Orb + Transcript Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left: Central Voice Control */}
+        {/* Left: Central Particle Voice Interface */}
         <section className="lg:col-span-5 liquid-glass rounded-2xl p-6 flex flex-col items-center text-center space-y-5">
-          <FridayOrb
-            state={orbState}
-            audioLevel={audioLevel}
-            onClick={handleToggleMic}
-            disabled={isSending}
-          />
+          <div className="w-full h-56 sm:h-64 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/60 overflow-hidden">
+            <ParticleWave
+              mode={
+                (orbState === 'listening'
+                  ? 'listening'
+                  : orbState === 'processing'
+                    ? 'thinking'
+                    : orbState === 'speaking'
+                      ? 'speaking'
+                      : 'idle') as ParticleWaveMode
+              }
+              resolvedTheme={resolvedTheme}
+              audioLevel={audioLevel}
+              frequencyData={frequencyData}
+            />
+          </div>
 
-          <AudioWaveform
-            state={orbState}
-            audioLevel={audioLevel}
-            frequencyData={frequencyData}
-          />
+          <div className="flex items-center gap-2 text-xs text-[var(--text-secondary)]">
+            <span
+              className={`w-2 h-2 rounded-full ${
+                orbState === 'listening' || orbState === 'speaking'
+                  ? 'bg-[#FF5C8D] animate-pulse'
+                  : orbState === 'processing'
+                    ? 'bg-[#732553] dark:bg-[#E9D8C8] animate-ping'
+                    : orbState === 'error'
+                      ? 'bg-rose-500'
+                      : 'bg-[var(--accent-steel)]'
+              }`}
+            />
+            <span className="font-medium text-[var(--text-primary)] capitalize">
+              {orbState.replace('_', ' ')}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>
+              {orbState === 'listening'
+                ? 'Listening to your voice'
+                : orbState === 'processing'
+                  ? 'Thinking...'
+                  : orbState === 'speaking'
+                    ? 'Speaking'
+                    : orbState === 'action_required'
+                      ? 'Confirmation needed'
+                      : orbState === 'error'
+                        ? 'Please try again'
+                        : 'Tap microphone to speak'}
+            </span>
+          </div>
 
           {liveInterim && (
-            <div className="w-full px-3.5 py-2 rounded-xl bg-cyan-500/10 border border-cyan-500/25 text-xs text-cyan-800 dark:text-cyan-200 italic">
+            <div className="w-full px-3.5 py-2 rounded-xl bg-[#FF5C8D]/10 border border-[#FF5C8D]/30 text-xs text-[#732553] dark:text-[#E9D8C8] italic">
               “{liveInterim}”
             </div>
           )}
@@ -571,15 +743,6 @@ export function CommandCenterPage({
             </div>
           )}
 
-          {lastToolStatus && (
-            <div className="w-full px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-white/[0.04] border border-slate-200 dark:border-white/10 text-xs text-slate-600 dark:text-slate-300 flex items-center justify-between">
-              <span>Tool Execution</span>
-              <span className="font-mono-tabular text-cyan-700 dark:text-cyan-300">
-                {lastToolStatus}
-              </span>
-            </div>
-          )}
-
           <div className="flex flex-wrap items-center justify-center gap-2.5 w-full">
             <button
               type="button"
@@ -588,7 +751,7 @@ export function CommandCenterPage({
               className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 ${
                 micActive
                   ? 'bg-rose-600 text-white hover:bg-rose-500'
-                  : 'bg-cyan-600 text-white hover:bg-cyan-500 dark:bg-cyan-500 dark:text-slate-950 dark:hover:bg-cyan-400'
+                  : 'gradient-strawberry-eggplant text-white hover:opacity-95'
               }`}
             >
               {micActive ? (
@@ -615,19 +778,23 @@ export function CommandCenterPage({
               </button>
             )}
 
-            <span
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs text-slate-500 dark:text-slate-400 border border-slate-200 dark:border-white/10"
-              title="Speech output status"
+            <button
+              type="button"
+              onClick={() =>
+                onUpdateSettings?.({
+                  speechOutputEnabled: !settings.speechOutputEnabled,
+                })
+              }
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs text-[var(--text-secondary)] border border-[var(--border-hairline)] hover:border-[#FF5C8D]/50 transition-colors cursor-pointer"
+              title="Toggle voice output"
             >
               {settings.speechOutputEnabled ? (
-                <Volume2 className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-400" />
+                <Volume2 className="w-3.5 h-3.5 text-[#732553] dark:text-[#FF5C8D]" />
               ) : (
                 <VolumeX className="w-3.5 h-3.5" />
               )}
-              <span>
-                {settings.speechOutputEnabled ? 'Voice On' : 'Muted'}
-              </span>
-            </span>
+              <span>{settings.speechOutputEnabled ? 'Voice On' : 'Voice Off'}</span>
+            </button>
           </div>
         </section>
 
@@ -652,7 +819,6 @@ export function CommandCenterPage({
                   setTranscript([]);
                   setSessionId(undefined);
                   setPendingConfirmation(false);
-                  setLastToolStatus(null);
                 }}
                 className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-200/60 dark:hover:bg-white/[0.06] cursor-pointer"
               >
@@ -774,144 +940,148 @@ export function CommandCenterPage({
         </section>
       </div>
 
-      {/* Live Metrics Strip */}
-      <section aria-label="Operational metrics">
-        {!authUser ? (
-          <div className="liquid-glass rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4">
-            <div className="text-xs text-slate-600 dark:text-slate-400">
-              Sign in to view live conversation counts, resolved tasks, pending
-              appointments, and escalations.
-            </div>
-            <button
-              type="button"
-              onClick={onOpenAuth}
-              className="px-3.5 py-2 rounded-xl text-xs font-medium border border-slate-300 dark:border-white/15 hover:bg-slate-100 dark:hover:bg-white/[0.06] cursor-pointer"
-            >
-              Sign In
-            </button>
-          </div>
-        ) : (
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="liquid-glass rounded-2xl p-5">
-              <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-                <span>Total Conversations</span>
-                <MessageSquare className="w-4 h-4 text-cyan-600 dark:text-cyan-400" />
-              </div>
-              <div className="mt-2 font-mono-tabular text-2xl font-bold text-slate-900 dark:text-white">
-                {metricsLoading ? '—' : (overview?.total_conversations ?? 0)}
-              </div>
-            </div>
-
-            <div className="liquid-glass rounded-2xl p-5">
-              <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-                <span>Resolved Tasks</span>
-                <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-              </div>
-              <div className="mt-2 font-mono-tabular text-2xl font-bold text-slate-900 dark:text-white">
-                {metricsLoading
-                  ? '—'
-                  : (overview?.successful_task_completions ?? 0)}
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => onNavigate('appointments')}
-              className="liquid-glass rounded-2xl p-5 text-left hover:border-cyan-500/35 transition-colors cursor-pointer"
-            >
-              <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-                <span>Active Appointments</span>
-                <Calendar className="w-4 h-4 text-cyan-600 dark:text-cyan-400" />
-              </div>
-              <div className="mt-2 font-mono-tabular text-2xl font-bold text-slate-900 dark:text-white">
-                {metricsLoading ? '—' : pendingAppointments.length}
-              </div>
-            </button>
-
-            <div className="liquid-glass rounded-2xl p-5">
-              <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-                <span>Escalations</span>
-                <ShieldAlert className="w-4 h-4 text-amber-600 dark:text-amber-400" />
-              </div>
-              <div className="mt-2 font-mono-tabular text-2xl font-bold text-slate-900 dark:text-white">
-                {metricsLoading ? '—' : (overview?.escalated_interactions ?? 0)}
-              </div>
-            </div>
-          </div>
-        )}
-      </section>
-
-      {/* Recent Activity */}
-      {authUser && (
-        <section className="liquid-glass rounded-2xl p-5 space-y-4">
-          <div className="flex items-center justify-between">
+      {/* Personal Bento: Quick Actions, Upcoming Appointments & Recent Conversations */}
+      {mode === 'dashboard' && authUser && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          {/* Quick Actions */}
+          <section className="lg:col-span-4 liquid-glass rounded-2xl p-5 space-y-3">
             <div className="flex items-center gap-2">
-              <Activity className="w-4 h-4 text-cyan-600 dark:text-cyan-400" />
-              <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
-                Recent Activity
+              <Sparkles className="w-4 h-4 text-[#732553] dark:text-[#FF5C8D]" />
+              <h3 className="font-display text-sm font-semibold text-[var(--text-primary)]">
+                Quick Actions
               </h3>
             </div>
-            <button
-              type="button"
-              onClick={() => onNavigate('history')}
-              className="text-xs text-cyan-700 dark:text-cyan-300 hover:underline cursor-pointer"
-            >
-              View History
-            </button>
-          </div>
-
-          {recentCalls.length === 0 ? (
-            <p className="text-xs text-slate-500 dark:text-slate-400 py-4 text-center">
-              No recorded interactions yet. Start a conversation above to see
-              live activity.
-            </p>
-          ) : (
-            <div className="divide-y divide-slate-200/70 dark:divide-white/[0.06]">
-              {recentCalls.map((call) => (
-                <div
-                  key={call.id}
-                  className="py-3 flex flex-wrap items-center justify-between gap-3 text-xs"
+            <div className="space-y-2">
+              {[
+                {
+                  label: 'Give me my daily summary',
+                  prompt: 'Give me my daily summary.',
+                },
+                {
+                  label: 'Book an appointment tomorrow',
+                  prompt: 'Book an appointment for tomorrow at 4 PM.',
+                },
+                {
+                  label: 'Check my upcoming schedule',
+                  prompt: 'What appointments do I have coming up?',
+                },
+              ].map((action) => (
+                <button
+                  key={action.label}
+                  type="button"
+                  onClick={() => sendCommand(action.prompt)}
+                  className="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl text-xs font-medium border border-[var(--border-hairline)] bg-[var(--bg-surface-solid)]/70 hover:border-[#FF5C8D]/60 text-left transition-colors cursor-pointer"
                 >
-                  <div className="min-w-0 flex-1">
-                    <div className="font-medium text-slate-900 dark:text-slate-100 truncate">
-                      {call.transcript || 'Voice / Chat Interaction'}
-                    </div>
-                    <div className="text-slate-500 dark:text-slate-400 mt-0.5 flex items-center gap-2">
-                      <Clock className="w-3 h-3" />
-                      <span>
-                        {new Date(call.created_at).toLocaleString([], {
-                          month: 'short',
-                          day: 'numeric',
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}
-                      </span>
-                      <span className="font-mono-tabular">· {call.intent}</span>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-3 shrink-0">
-                    {typeof call.latency_ms === 'number' && (
-                      <span className="font-mono-tabular text-slate-500 dark:text-slate-400">
-                        {Math.round(call.latency_ms)}ms
-                      </span>
-                    )}
-                    <span
-                      className={`px-2.5 py-1 rounded-full text-[11px] font-medium capitalize ${
-                        call.resolution_status === 'resolved'
-                          ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
-                          : call.resolution_status === 'escalated'
-                            ? 'bg-amber-500/12 text-amber-700 dark:text-amber-300'
-                            : 'bg-slate-200 dark:bg-white/10 text-slate-700 dark:text-slate-300'
-                      }`}
-                    >
-                      {call.resolution_status}
-                    </span>
-                  </div>
-                </div>
+                  <span className="truncate">{action.label}</span>
+                  <ArrowRight className="w-3.5 h-3.5 text-[#732553] dark:text-[#FF5C8D] shrink-0" />
+                </button>
               ))}
             </div>
-          )}
-        </section>
+          </section>
+
+          {/* Upcoming Appointments */}
+          <section className="lg:col-span-4 liquid-glass rounded-2xl p-5 space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Calendar className="w-4 h-4 text-[#732553] dark:text-[#FF5C8D]" />
+                <h3 className="font-display text-sm font-semibold text-[var(--text-primary)]">
+                  Upcoming Appointments
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('appointments')}
+                className="text-xs text-[#732553] dark:text-[#FF5C8D] hover:underline cursor-pointer"
+              >
+                Manage
+              </button>
+            </div>
+            {metricsLoading ? (
+              <p className="text-xs text-[var(--text-muted)] py-4">
+                Loading appointments...
+              </p>
+            ) : pendingAppointments.length === 0 ? (
+              <p className="text-xs text-[var(--text-muted)] py-4">
+                No upcoming appointments yet. Ask FRIDAY to schedule one anytime.
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {pendingAppointments.slice(0, 3).map((appt) => (
+                  <div
+                    key={appt.id}
+                    className="px-3.5 py-2.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface-solid)]/70 text-xs"
+                  >
+                    <div className="font-medium text-[var(--text-primary)] truncate">
+                      {appt.title}
+                    </div>
+                    <div className="text-[var(--text-muted)] mt-0.5 flex items-center gap-1.5">
+                      <Clock className="w-3 h-3" />
+                      <span>
+                        {appt.appointment_date} · {appt.start_time}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {/* Recent Conversations */}
+          <section className="lg:col-span-4 liquid-glass rounded-2xl p-5 space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <MessageSquare className="w-4 h-4 text-[#732553] dark:text-[#FF5C8D]" />
+                <h3 className="font-display text-sm font-semibold text-[var(--text-primary)]">
+                  Recent Conversations
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('history')}
+                className="text-xs text-[#732553] dark:text-[#FF5C8D] hover:underline cursor-pointer"
+              >
+                View All
+              </button>
+            </div>
+            {metricsLoading ? (
+              <p className="text-xs text-[var(--text-muted)] py-4">
+                Loading conversations...
+              </p>
+            ) : recentConversations.length === 0 ? (
+              <p className="text-xs text-[var(--text-muted)] py-4">
+                No conversations yet. Say &ldquo;Hey FRIDAY&rdquo; or type a
+                message above.
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {recentConversations.slice(0, 3).map((conv) => {
+                  const preview =
+                    conv.messages.find((m) => m.role === 'user')?.content ||
+                    'Conversation session';
+                  return (
+                    <button
+                      key={conv.id}
+                      type="button"
+                      onClick={() => onNavigate('history')}
+                      className="w-full text-left px-3.5 py-2.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface-solid)]/70 hover:border-[#FF5C8D]/50 transition-colors text-xs cursor-pointer"
+                    >
+                      <div className="font-medium text-[var(--text-primary)] truncate">
+                        {preview}
+                      </div>
+                      <div className="text-[var(--text-muted)] mt-0.5">
+                        {new Date(conv.updated_at).toLocaleDateString([], {
+                          month: 'short',
+                          day: 'numeric',
+                        })}{' '}
+                        · {conv.messages.length} messages
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        </div>
       )}
     </div>
   );

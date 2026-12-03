@@ -1,3 +1,4 @@
+import { motion } from 'motion/react';
 import { AlertTriangle, Lock, RefreshCw, Sparkles, WifiOff } from 'lucide-react';
 
 interface LoadingSkeletonProps {
@@ -16,16 +17,19 @@ export function LoadingSkeleton({
       aria-label="Loading data"
     >
       {Array.from({ length: rows }).map((_, idx) => (
-        <div
+        <motion.div
           key={idx}
-          className="liquid-glass rounded-xl px-5 py-4 flex items-center justify-between gap-4 animate-pulse"
+          initial={{ opacity: 0, y: 6 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.2, delay: idx * 0.04 }}
+          className="liquid-glass rounded-xl px-5 py-4 flex items-center justify-between gap-4"
         >
           <div className="space-y-2 flex-1">
-            <div className="h-3.5 w-44 rounded bg-slate-200 dark:bg-white/10" />
-            <div className="h-3 w-72 max-w-full rounded bg-slate-200/70 dark:bg-white/[0.06]" />
+            <div className="h-3.5 w-44 rounded friday-shimmer" />
+            <div className="h-3 w-72 max-w-full rounded friday-shimmer" />
           </div>
-          <div className="h-3.5 w-20 rounded bg-slate-200 dark:bg-white/10 shrink-0" />
-        </div>
+          <div className="h-3.5 w-20 rounded friday-shimmer shrink-0" />
+        </motion.div>
       ))}
     </div>
   );

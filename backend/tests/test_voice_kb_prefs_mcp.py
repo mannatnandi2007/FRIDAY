@@ -148,6 +148,7 @@ def test_voice_rest_endpoints_and_websocket(client: TestClient, monkeypatch, tes
 def test_evolution_rejection_preserves_active_version(
     client: TestClient, monkeypatch, test_db
 ):
+    monkeypatch.setenv("ADMIN_EMAILS", "evorej@example.com")
     headers, _ = register_and_auth_headers(client, email="evorej@example.com")
     test_db["failures"].insert_one(
         {

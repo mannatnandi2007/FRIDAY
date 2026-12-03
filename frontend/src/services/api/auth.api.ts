@@ -17,6 +17,9 @@ export interface PreferencesUpdatePayload {
   speaking_rate?: number;
   personality?: 'executive_concise' | 'warm_empathetic' | 'technical_direct';
   barge_in_enabled?: boolean;
+  speech_output_enabled?: boolean;
+  browser_voice_uri?: string;
+  wake_word_enabled?: boolean;
   theme?: 'dark' | 'light';
 }
 
@@ -73,6 +76,12 @@ export const authApi = {
     return apiRequest<AuthUserProfile>('/api/auth/preferences', {
       method: 'PATCH',
       body: JSON.stringify(payload),
+    });
+  },
+
+  async completeWelcomeSequence(): Promise<AuthUserProfile> {
+    return apiRequest<AuthUserProfile>('/api/auth/welcome-complete', {
+      method: 'POST',
     });
   },
 };

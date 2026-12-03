@@ -6,11 +6,12 @@ export const DEFAULT_ASSISTANT_SETTINGS: AssistantSettings = {
   theme: 'system',
   speechOutputEnabled: true,
   browserVoiceUri: '',
-  speakingRate: 1.0,
+  speakingRate: 0.96,
   languagePreference: 'Hinglish',
   hinglishMode: true,
   personality: 'executive_concise',
   bargeInEnabled: true,
+  wakeWordEnabled: false,
   transcriptAutoScroll: true,
   notificationsEnabled: false,
 };

@@ -17,7 +17,10 @@ class Settings(BaseModel):
     backend_port: int = int(os.getenv("BACKEND_PORT", "8000"))
 
     gemini_api_key: str = os.getenv("GEMINI_API_KEY", "").strip()
-    gemini_model: str = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip()
+    gemini_model: str = (
+        os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
+        or "gemini-3.5-flash-lite"
+    )
 
     mongodb_uri: str = os.getenv("MONGODB_URI", "").strip()
     database_name: str = os.getenv("DATABASE_NAME", "friday_db").strip() or "friday_db"
@@ -28,6 +31,16 @@ class Settings(BaseModel):
 
     frontend_origin: str = os.getenv("FRONTEND_ORIGIN", "http://localhost:5173")
     app_url: str = os.getenv("APP_URL", "").strip()
+    admin_emails: str = os.getenv("ADMIN_EMAILS", "").strip()
+
+    @property
+    def admin_email_set(self) -> set[str]:
+        raw = os.getenv("ADMIN_EMAILS", self.admin_emails)
+        return {
+            e.strip().lower()
+            for e in raw.split(",")
+            if e.strip()
+        }
 
     @property
     def cors_origins(self) -> List[str]:

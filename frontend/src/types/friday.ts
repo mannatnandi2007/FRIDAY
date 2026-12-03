@@ -1,5 +1,6 @@
 export type NavPageId =
   | 'command'
+  | 'chat'
   | 'appointments'
   | 'history'
   | 'intelligence'
@@ -35,6 +36,7 @@ export interface AssistantSettings {
   hinglishMode: boolean;
   personality: PersonalityMode;
   bargeInEnabled: boolean;
+  wakeWordEnabled: boolean;
   transcriptAutoScroll: boolean;
   notificationsEnabled: boolean;
 }
@@ -44,8 +46,10 @@ export interface AuthUserProfile {
   name: string;
   email: string;
   phone: string;
+  role?: 'user' | 'admin';
   preferred_language: string;
   preferences: Record<string, unknown>;
+  has_completed_welcome_sequence?: boolean;
   created_at?: string;
   updated_at?: string;
 }

@@ -6,6 +6,9 @@
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { AppShell } from './components/AppShell';
+import { PAGE_TRANSITION_VARIANTS } from './components/motion/dashboardVariants';
+import { FirstTimeWelcome } from './components/onboarding/FirstTimeWelcome';
+import { ParticleTransition } from './components/particles/ParticleTransition';
 import { LoadingSkeleton } from './components/StateViews';
 import { ToastContainer, type ToastItem } from './components/Toast';
 import {
@@ -14,6 +17,7 @@ import {
   routeToNavPage,
   useRouter,
 } from './hooks/useRouter';
+import { useWakeWord } from './hooks/useWakeWord';
 import { CommandCenterPage } from './pages/CommandCenterPage';
 import { LandingPage } from './pages/LandingPage';
 import { LoginPage } from './pages/LoginPage';
@@ -71,9 +75,21 @@ export default function App() {
       : true,
   );
   const [authUser, setAuthUser] = useState<AuthUserProfile | null>(null);
+  const [showSignInInit, setShowSignInInit] = useState(false);
+  const [isSpeakingTts, setIsSpeakingTts] = useState(false);
+  const [isManualMicActive, setIsManualMicActive] = useState(false);
+  const [wakeTrigger, setWakeTrigger] = useState<{
+    id: number;
+    inlineCommand?: string;
+  } | null>(null);
   const [health, setHealth] = useState<BackendHealthStatus | null>(null);
   const [healthError, setHealthError] = useState(false);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [themeTransition, setThemeTransition] = useState<{
+    id: number;
+    origin: { x: number; y: number } | null;
+    targetTheme: 'dark' | 'light';
+  }>({ id: 0, origin: null, targetTheme: 'dark' });
 
   const notify = useCallback((type: ToastItem['type'], message: string) => {
     const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -166,6 +182,15 @@ export default function App() {
         if (typeof partial.bargeInEnabled === 'boolean') {
           payload.barge_in_enabled = partial.bargeInEnabled;
         }
+        if (typeof partial.speechOutputEnabled === 'boolean') {
+          payload.speech_output_enabled = partial.speechOutputEnabled;
+        }
+        if (typeof partial.browserVoiceUri === 'string') {
+          payload.browser_voice_uri = partial.browserVoiceUri;
+        }
+        if (typeof partial.wakeWordEnabled === 'boolean') {
+          payload.wake_word_enabled = partial.wakeWordEnabled;
+        }
         if (partial.theme === 'dark' || partial.theme === 'light') {
           payload.theme = partial.theme;
         }
@@ -197,6 +222,15 @@ export default function App() {
     if (typeof prefs.barge_in_enabled === 'boolean') {
       nextPartial.bargeInEnabled = prefs.barge_in_enabled;
     }
+    if (typeof prefs.speech_output_enabled === 'boolean') {
+      nextPartial.speechOutputEnabled = prefs.speech_output_enabled;
+    }
+    if (typeof prefs.browser_voice_uri === 'string') {
+      nextPartial.browserVoiceUri = prefs.browser_voice_uri;
+    }
+    if (typeof prefs.wake_word_enabled === 'boolean') {
+      nextPartial.wakeWordEnabled = prefs.wake_word_enabled;
+    }
     if (prefs.theme === 'dark' || prefs.theme === 'light') {
       nextPartial.theme = prefs.theme;
     }
@@ -212,23 +246,63 @@ export default function App() {
   const handleAuthenticated = (user: AuthUserProfile) => {
     setAuthUser(user);
     hydrateSettingsFromUser(user);
+    if (user.has_completed_welcome_sequence !== false) {
+      setShowSignInInit(true);
+    }
     notify('success', `Welcome back, ${user.name}.`);
   };
 
   const handleLogout = () => {
     authApi.logout();
     setAuthUser(null);
+    setShowSignInInit(false);
     notify('info', 'Signed out of FRIDAY.');
     navigate('/login');
   };
 
   const activePage: NavPageId = routeToNavPage(route);
+  const isAdmin = authUser?.role === 'admin';
 
-  const toggleGlobalTheme = useCallback(() => {
-    handleUpdateSettings({
-      theme: resolvedTheme === 'dark' ? 'light' : 'dark',
-    });
-  }, [handleUpdateSettings, resolvedTheme]);
+  const handleWakeDetected = useCallback(
+    (inlineCommand?: string) => {
+      if (activePage !== 'command' && activePage !== 'chat') {
+        navigate('/app');
+      }
+      setWakeTrigger((prev) => ({
+        id: (prev?.id ?? 0) + 1,
+        inlineCommand,
+      }));
+    },
+    [activePage, navigate],
+  );
+
+  const wakeWord = useWakeWord({
+    enabled: Boolean(
+      settings.wakeWordEnabled &&
+        authUser &&
+        authUser.has_completed_welcome_sequence !== false &&
+        !showSignInInit,
+    ),
+    isAuthenticated: Boolean(authUser),
+    isSpeaking: isSpeakingTts,
+    isManualMicActive,
+    lang: settings.languagePreference === 'Hindi' ? 'hi-IN' : 'en-IN',
+    onWakeDetected: handleWakeDetected,
+  });
+
+  const toggleGlobalTheme = useCallback(
+    (origin?: { x: number; y: number }) => {
+      const nextTheme: 'dark' | 'light' =
+        resolvedTheme === 'dark' ? 'light' : 'dark';
+      setThemeTransition((prev) => ({
+        id: prev.id + 1,
+        origin: origin ?? null,
+        targetTheme: nextTheme,
+      }));
+      handleUpdateSettings({ theme: nextTheme });
+    },
+    [handleUpdateSettings, resolvedTheme],
+  );
 
   return (
     <MotionConfig reducedMotion="user">
@@ -259,37 +333,67 @@ export default function App() {
         />
       )}
 
-      {isProtectedRoute(route) && authUser && (
-        <AppShell
+      {isProtectedRoute(route) &&
+        authUser &&
+        (authUser.has_completed_welcome_sequence === false ||
+          showSignInInit) && (
+          <FirstTimeWelcome
+            mode={
+              authUser.has_completed_welcome_sequence === false
+                ? 'first-time'
+                : 'signin'
+            }
+            user={authUser}
+            resolvedTheme={resolvedTheme}
+            onComplete={(updatedUser) => {
+              setAuthUser(updatedUser);
+              setShowSignInInit(false);
+            }}
+          />
+        )}
+
+      {isProtectedRoute(route) &&
+        authUser &&
+        authUser.has_completed_welcome_sequence !== false &&
+        !showSignInInit && (
+          <AppShell
           activePage={activePage}
           onNavigate={(page) => navigate(navPageToRoute(page))}
           resolvedTheme={resolvedTheme}
-          onToggleTheme={() =>
-            handleUpdateSettings({
-              theme: resolvedTheme === 'dark' ? 'light' : 'dark',
-            })
-          }
+          onToggleTheme={toggleGlobalTheme}
           health={health}
           healthError={healthError}
           authUser={authUser}
+          wakeWordEnabled={settings.wakeWordEnabled}
+          wakeWordStatus={wakeWord.status}
+          wakeWordError={wakeWord.errorDetail}
+          onToggleWakeWord={() =>
+            handleUpdateSettings({ wakeWordEnabled: !settings.wakeWordEnabled })
+          }
           onOpenAuth={() => navigate('/login')}
           onLogout={handleLogout}
         >
           <AnimatePresence mode="wait">
             <motion.div
               key={activePage}
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -6 }}
-              transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+              variants={PAGE_TRANSITION_VARIANTS}
+              initial="initial"
+              animate="animate"
+              exit="exit"
             >
               <Suspense fallback={<LoadingSkeleton rows={4} />}>
-                {activePage === 'command' && (
+                {(activePage === 'command' || activePage === 'chat') && (
                   <CommandCenterPage
+                    mode={activePage === 'chat' ? 'chat' : 'dashboard'}
                     settings={settings}
+                    resolvedTheme={resolvedTheme}
                     authUser={authUser}
                     health={health}
                     healthError={healthError}
+                    wakeTrigger={wakeTrigger}
+                    onSpeakingChange={setIsSpeakingTts}
+                    onManualMicChange={setIsManualMicActive}
+                    onUpdateSettings={handleUpdateSettings}
                     onOpenAuth={() => navigate('/login')}
                     onNavigate={(page) => navigate(navPageToRoute(page))}
                     onNotify={notify}
@@ -310,14 +414,32 @@ export default function App() {
                     onNotify={notify}
                   />
                 )}
-                {activePage === 'intelligence' && (
+                {(activePage === 'intelligence' || activePage === 'evolution') &&
+                  !isAdmin && (
+                    <div className="liquid-glass rounded-2xl p-8 max-w-lg mx-auto my-8 text-center space-y-3">
+                      <h2 className="font-display text-lg font-semibold">
+                        Administrator Access Required
+                      </h2>
+                      <p className="text-xs text-[var(--text-muted)]">
+                        This section is restricted to FRIDAY administrators.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => navigate('/app')}
+                        className="px-4 py-2 rounded-xl text-xs font-semibold gradient-strawberry-eggplant text-white cursor-pointer"
+                      >
+                        Return to Dashboard
+                      </button>
+                    </div>
+                  )}
+                {activePage === 'intelligence' && isAdmin && (
                   <IntelligencePage
                     authUser={authUser}
                     resolvedTheme={resolvedTheme}
                     onOpenAuth={() => navigate('/login')}
                   />
                 )}
-                {activePage === 'evolution' && (
+                {activePage === 'evolution' && isAdmin && (
                   <EvolutionLabPage
                     authUser={authUser}
                     onOpenAuth={() => navigate('/login')}
@@ -336,6 +458,8 @@ export default function App() {
                     settings={settings}
                     onUpdateSettings={handleUpdateSettings}
                     authUser={authUser}
+                    wakeWordStatus={wakeWord.status}
+                    wakeWordError={wakeWord.errorDetail}
                     onOpenAuth={() => navigate('/login')}
                     onLogout={handleLogout}
                     onNotify={notify}
@@ -346,6 +470,12 @@ export default function App() {
           </AnimatePresence>
         </AppShell>
       )}
+
+      <ParticleTransition
+        transitionId={themeTransition.id}
+        origin={themeTransition.origin}
+        targetTheme={themeTransition.targetTheme}
+      />
 
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />
     </MotionConfig>
