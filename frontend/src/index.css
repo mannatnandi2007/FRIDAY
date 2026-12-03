@@ -1,0 +1,99 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    /* Pearl & Alabaster Light Theme */
+    --bg-canvas: #f8fafd;
+    --bg-surface: rgba(255, 255, 255, 0.86);
+    --bg-surface-solid: #ffffff;
+    --bg-subtle: #eef2f8;
+    --border-hairline: rgba(15, 23, 42, 0.08);
+    --border-strong: rgba(15, 23, 42, 0.16);
+    --text-primary: #0f172a;
+    --text-secondary: #475569;
+    --text-muted: #64748b;
+    --accent-royal: #1d4ed8;
+    --accent-cyan: #0891b2;
+    --accent-amber: #d97706;
+    --grid-line: rgba(29, 78, 216, 0.035);
+    --glass-shadow: 0 12px 36px -12px rgba(29, 78, 216, 0.12);
+  }
+
+  .dark {
+    /* Deep Navy & Graphite Dark Theme */
+    --bg-canvas: #070a11;
+    --bg-surface: rgba(15, 20, 30, 0.78);
+    --bg-surface-solid: #0f141e;
+    --bg-subtle: #151c2a;
+    --border-hairline: rgba(255, 255, 255, 0.08);
+    --border-strong: rgba(255, 255, 255, 0.16);
+    --text-primary: #f1f5f9;
+    --text-secondary: #94a3b8;
+    --text-muted: #64748b;
+    --accent-royal: #3b82f6;
+    --accent-cyan: #22d3ee;
+    --accent-amber: #f59e0b;
+    --grid-line: rgba(59, 130, 246, 0.04);
+    --glass-shadow: 0 16px 40px -12px rgba(0, 0, 0, 0.55);
+  }
+
+  html {
+    font-family: "Montserrat", -apple-system, BlinkMacSystemFont, sans-serif;
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    transition: background-color 280ms ease, color 280ms ease;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: "Montserrat", -apple-system, BlinkMacSystemFont, sans-serif;
+  }
+
+  .font-mono-tabular {
+    font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.liquid-glass {
+  background: var(--bg-surface);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid var(--border-hairline);
+  box-shadow: var(--glass-shadow);
+  transition: background-color 280ms ease, border-color 280ms ease, box-shadow 280ms ease;
+}
+
+.graphite-grid {
+  background-image:
+    linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
+  background-size: 40px 40px;
+}
+
+.ambient-backdrop {
+  background:
+    radial-gradient(circle at 50% 16%, rgba(29, 78, 216, 0.07), transparent 46%),
+    radial-gradient(circle at 82% 76%, rgba(8, 145, 178, 0.05), transparent 40%);
+}
+
+.dark .ambient-backdrop {
+  background:
+    radial-gradient(circle at 50% 16%, rgba(59, 130, 246, 0.12), transparent 46%),
+    radial-gradient(circle at 82% 76%, rgba(34, 211, 238, 0.07), transparent 42%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

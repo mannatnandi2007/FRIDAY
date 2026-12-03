@@ -1,0 +1,437 @@
+import {
+  Bell,
+  Languages,
+  LogOut,
+  Monitor,
+  Moon,
+  Shield,
+  Sun,
+  User,
+  Volume2,
+} from 'lucide-react';
+import { useEffect, useState } from 'react';
+import type {
+  AssistantSettings,
+  AuthUserProfile,
+  LanguagePreference,
+  ThemePreference,
+} from '../types/friday';
+
+interface SettingsPageProps {
+  settings: AssistantSettings;
+  onUpdateSettings: (partial: Partial<AssistantSettings>) => void;
+  authUser: AuthUserProfile | null;
+  onOpenAuth: () => void;
+  onLogout: () => void;
+  onNotify: (type: 'success' | 'error' | 'info', message: string) => void;
+}
+
+export function SettingsPage({
+  settings,
+  onUpdateSettings,
+  authUser,
+  onOpenAuth,
+  onLogout,
+  onNotify,
+}: SettingsPageProps) {
+  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
+  const [notifPermission, setNotifPermission] = useState<string>(() =>
+    typeof window !== 'undefined' && 'Notification' in window
+      ? Notification.permission
+      : 'unsupported',
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    const loadVoices = () => {
+      const list = window.speechSynthesis.getVoices();
+      setVoices(list);
+    };
+    loadVoices();
+    window.speechSynthesis.onvoiceschanged = loadVoices;
+    return () => {
+      window.speechSynthesis.onvoiceschanged = null;
+    };
+  }, []);
+
+  const handleTestVoice = () => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+      onNotify('error', 'Browser speech synthesis is unavailable.');
+      return;
+    }
+    window.speechSynthesis.cancel();
+    const text = settings.hinglishMode
+      ? 'Hello! Main FRIDAY hoon. Aapki voice preferences active hain.'
+      : 'Hello. FRIDAY voice preferences are active and ready.';
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.rate = settings.speakingRate;
+    if (settings.browserVoiceUri) {
+      const match = voices.find((v) => v.voiceURI === settings.browserVoiceUri);
+      if (match) utterance.voice = match;
+    }
+    window.speechSynthesis.speak(utterance);
+    onNotify('info', 'Playing voice preview.');
+  };
+
+  const handleToggleNotifications = async (enabled: boolean) => {
+    if (!enabled) {
+      onUpdateSettings({ notificationsEnabled: false });
+      return;
+    }
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+      onNotify('error', 'Browser notifications are not supported here.');
+      return;
+    }
+    const perm = await Notification.requestPermission();
+    setNotifPermission(perm);
+    if (perm === 'granted') {
+      onUpdateSettings({ notificationsEnabled: true });
+      onNotify('success', 'Notifications enabled.');
+    } else {
+      onUpdateSettings({ notificationsEnabled: false });
+      onNotify('error', 'Notification permission was denied.');
+    }
+  };
+
+  return (
+    <div className="max-w-4xl space-y-6">
+      <div>
+        <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
+          Preferences & Account
+        </h2>
+        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+          Personalize your appearance, voice output, language, and account
+          settings.
+        </p>
+      </div>
+
+      {/* Section 1: Appearance */}
+      <section className="liquid-glass rounded-2xl p-6 space-y-4">
+        <div className="flex items-center gap-2 pb-3 border-b border-slate-200/80 dark:border-white/[0.08]">
+          <Sun className="w-4 h-4 text-cyan-600 dark:text-cyan-400" />
+          <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+            Appearance
+          </h3>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          {(
+            [
+              {
+                id: 'dark',
+                label: 'Graphite Dark',
+                desc: 'Low-glare dark surfaces',
+                icon: Moon,
+              },
+              {
+                id: 'light',
+                label: 'Alabaster Light',
+                desc: 'Warm off-white surfaces',
+                icon: Sun,
+              },
+              {
+                id: 'system',
+                label: 'System Default',
+                desc: 'Match OS appearance',
+                icon: Monitor,
+              },
+            ] as Array<{
+              id: ThemePreference;
+              label: string;
+              desc: string;
+              icon: typeof Sun;
+            }>
+          ).map((opt) => {
+            const Icon = opt.icon;
+            const active = settings.theme === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => onUpdateSettings({ theme: opt.id })}
+                className={`p-4 rounded-xl border text-left transition-colors cursor-pointer ${
+                  active
+                    ? 'border-cyan-500 bg-cyan-500/10'
+                    : 'border-slate-200 dark:border-white/10 hover:border-slate-300 dark:hover:border-white/20'
+                }`}
+              >
+                <div className="flex items-center gap-2 text-sm font-medium text-slate-900 dark:text-white">
+                  <Icon className="w-4 h-4 text-cyan-600 dark:text-cyan-400" />
+                  <span>{opt.label}</span>
+                </div>
+                <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                  {opt.desc}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Section 2: Voice Preferences */}
+      <section className="liquid-glass rounded-2xl p-6 space-y-5">
+        <div className="flex items-center justify-between gap-3 pb-3 border-b border-slate-200/80 dark:border-white/[0.08]">
+          <div className="flex items-center gap-2">
+            <Volume2 className="w-4 h-4 text-cyan-600 dark:text-cyan-400" />
+            <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+              Voice Preferences
+            </h3>
+          </div>
+          <button
+            type="button"
+            onClick={handleTestVoice}
+            disabled={!settings.speechOutputEnabled}
+            className="px-3 py-1.5 rounded-xl text-xs font-medium border border-slate-300 dark:border-white/15 hover:bg-slate-100 dark:hover:bg-white/[0.06] cursor-pointer disabled:opacity-45"
+          >
+            Test Voice
+          </button>
+        </div>
+
+        <label className="flex items-center justify-between gap-4 cursor-pointer">
+          <div>
+            <div className="text-sm font-medium text-slate-900 dark:text-white">
+              Speech Output
+            </div>
+            <div className="text-xs text-slate-500 dark:text-slate-400">
+              Speak FRIDAY responses aloud using your device voice engine.
+            </div>
+          </div>
+          <input
+            type="checkbox"
+            checked={settings.speechOutputEnabled}
+            onChange={(e) =>
+              onUpdateSettings({ speechOutputEnabled: e.target.checked })
+            }
+            className="w-4 h-4 accent-cyan-500 cursor-pointer"
+          />
+        </label>
+
+        {voices.length > 0 && (
+          <div>
+            <label
+              htmlFor="browser-voice-select"
+              className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+            >
+              Detected System Voice
+            </label>
+            <select
+              id="browser-voice-select"
+              value={settings.browserVoiceUri}
+              onChange={(e) =>
+                onUpdateSettings({ browserVoiceUri: e.target.value })
+              }
+              className="w-full px-3 py-2 rounded-xl text-sm bg-slate-50 dark:bg-white/[0.04] border border-slate-200 dark:border-white/10"
+            >
+              <option value="">Default System Voice</option>
+              {voices.map((v) => (
+                <option key={v.voiceURI} value={v.voiceURI}>
+                  {v.name} ({v.lang})
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        <div className="space-y-2">
+          <div className="flex items-center justify-between text-xs">
+            <span className="text-slate-600 dark:text-slate-300 font-medium">
+              Speaking Rate
+            </span>
+            <span className="font-mono-tabular text-slate-900 dark:text-white">
+              {settings.speakingRate.toFixed(2)}x
+            </span>
+          </div>
+          <input
+            type="range"
+            min="0.75"
+            max="1.4"
+            step="0.05"
+            value={settings.speakingRate}
+            onChange={(e) =>
+              onUpdateSettings({ speakingRate: parseFloat(e.target.value) })
+            }
+            aria-label="Speaking rate"
+            className="w-full accent-cyan-500 cursor-pointer"
+          />
+        </div>
+
+        <label className="flex items-center justify-between gap-4 pt-3 border-t border-slate-200/80 dark:border-white/[0.08] cursor-pointer">
+          <div>
+            <div className="text-sm font-medium text-slate-900 dark:text-white">
+              Allow Voice Barge-In
+            </div>
+            <div className="text-xs text-slate-500 dark:text-slate-400">
+              Tap the microphone while FRIDAY is speaking to interrupt and
+              listen immediately.
+            </div>
+          </div>
+          <input
+            type="checkbox"
+            checked={settings.bargeInEnabled}
+            onChange={(e) =>
+              onUpdateSettings({ bargeInEnabled: e.target.checked })
+            }
+            className="w-4 h-4 accent-cyan-500 cursor-pointer"
+          />
+        </label>
+      </section>
+
+      {/* Section 3: Language */}
+      <section className="liquid-glass rounded-2xl p-6 space-y-4">
+        <div className="flex items-center gap-2 pb-3 border-b border-slate-200/80 dark:border-white/[0.08]">
+          <Languages className="w-4 h-4 text-cyan-600 dark:text-cyan-400" />
+          <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+            Language
+          </h3>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+          {(
+            ['English', 'Hindi', 'Hinglish', 'Auto-Detect'] as LanguagePreference[]
+          ).map((lang) => {
+            const active = settings.languagePreference === lang;
+            return (
+              <button
+                key={lang}
+                type="button"
+                onClick={() =>
+                  onUpdateSettings({
+                    languagePreference: lang,
+                    hinglishMode: lang === 'Hinglish',
+                  })
+                }
+                className={`px-3 py-2.5 rounded-xl border text-xs font-medium transition-colors cursor-pointer ${
+                  active
+                    ? 'border-cyan-500 bg-cyan-500/10 text-cyan-700 dark:text-cyan-300'
+                    : 'border-slate-200 dark:border-white/10 hover:border-slate-300 dark:hover:border-white/20'
+                }`}
+              >
+                {lang}
+              </button>
+            );
+          })}
+        </div>
+
+        <label className="flex items-center justify-between gap-4 pt-3 border-t border-slate-200/80 dark:border-white/[0.08] cursor-pointer">
+          <div>
+            <div className="text-sm font-medium text-slate-900 dark:text-white">
+              Conversational Hinglish Replies
+            </div>
+            <div className="text-xs text-slate-500 dark:text-slate-400">
+              Instructs FRIDAY to respond in natural Hindi + English phrasing.
+            </div>
+          </div>
+          <input
+            type="checkbox"
+            checked={settings.hinglishMode}
+            onChange={(e) =>
+              onUpdateSettings({ hinglishMode: e.target.checked })
+            }
+            className="w-4 h-4 accent-cyan-500 cursor-pointer"
+          />
+        </label>
+      </section>
+
+      {/* Section 4: Notifications */}
+      {notifPermission !== 'unsupported' && (
+        <section className="liquid-glass rounded-2xl p-6 space-y-4">
+          <div className="flex items-center gap-2 pb-3 border-b border-slate-200/80 dark:border-white/[0.08]">
+            <Bell className="w-4 h-4 text-cyan-600 dark:text-cyan-400" />
+            <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+              Notifications
+            </h3>
+          </div>
+
+          <label className="flex items-center justify-between gap-4 cursor-pointer">
+            <div>
+              <div className="text-sm font-medium text-slate-900 dark:text-white">
+                Browser Reminders & Escalation Alerts
+              </div>
+              <div className="text-xs text-slate-500 dark:text-slate-400">
+                Permission status: <span className="capitalize">{notifPermission}</span>
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              checked={
+                settings.notificationsEnabled && notifPermission === 'granted'
+              }
+              onChange={(e) => handleToggleNotifications(e.target.checked)}
+              className="w-4 h-4 accent-cyan-500 cursor-pointer"
+            />
+          </label>
+        </section>
+      )}
+
+      {/* Section 5: Account & Privacy */}
+      <section className="liquid-glass rounded-2xl p-6 space-y-4">
+        <div className="flex items-center gap-2 pb-3 border-b border-slate-200/80 dark:border-white/[0.08]">
+          <Shield className="w-4 h-4 text-cyan-600 dark:text-cyan-400" />
+          <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+            Account & Privacy
+          </h3>
+        </div>
+
+        {authUser ? (
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+              <div>
+                <div className="text-slate-500 dark:text-slate-400">Name</div>
+                <div className="font-medium text-slate-900 dark:text-white mt-0.5 flex items-center gap-1.5">
+                  <User className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-400" />
+                  {authUser.name}
+                </div>
+              </div>
+              <div>
+                <div className="text-slate-500 dark:text-slate-400">Email</div>
+                <div className="font-medium text-slate-900 dark:text-white mt-0.5">
+                  {authUser.email}
+                </div>
+              </div>
+              {authUser.phone && (
+                <div>
+                  <div className="text-slate-500 dark:text-slate-400">Phone</div>
+                  <div className="font-medium text-slate-900 dark:text-white mt-0.5">
+                    {authUser.phone}
+                  </div>
+                </div>
+              )}
+              <div>
+                <div className="text-slate-500 dark:text-slate-400">
+                  Session Storage
+                </div>
+                <div className="font-medium text-slate-900 dark:text-white mt-0.5">
+                  In-memory token (cleared on tab close)
+                </div>
+              </div>
+            </div>
+
+            <div className="pt-2">
+              <button
+                type="button"
+                onClick={onLogout}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-medium border border-rose-500/30 text-rose-700 dark:text-rose-300 hover:bg-rose-500/10 cursor-pointer"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                Sign Out
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Sign in to sync your preferences across sessions.
+            </p>
+            <button
+              type="button"
+              onClick={onOpenAuth}
+              className="px-4 py-2 rounded-xl text-xs font-semibold bg-cyan-600 text-white hover:bg-cyan-500 dark:bg-cyan-500 dark:text-slate-950 cursor-pointer"
+            >
+              Sign In
+            </button>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
