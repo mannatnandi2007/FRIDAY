@@ -27,3 +27,8 @@ __pycache__/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Live demo scripts
+DEMO_SCRIPT.md
+LIVE_DEMO_SCRIPT.md
+*demo_script*

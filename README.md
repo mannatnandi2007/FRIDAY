@@ -10,9 +10,6 @@ FRIDAY is a full-stack conversational AI voice assistant and personal companion 
 - **Personal Dashboard & Daily Briefing**: Time-aware greeting, **Your Day with FRIDAY** grounded daily summary (`Generate Daily Summary` button, text, or voice command) with Replay and Stop Speaking controls, Quick Actions, Upcoming Appointments, and Recent Conversations.
 - **Indian English (`en-IN`) Voice & Foreground Wake Word**: Prioritizes female `en-IN` SpeechSynthesis voices with speaking-rate & voice preview controls, plus opt-in foreground `"Hey FRIDAY"` wake-phrase listening (pauses when tab is hidden or while FRIDAY is speaking).
 - **Knowledge Base (RAG) & Deterministic Workflows**: Add/search/edit/delete documents in **Knowledge Base** (`/app/knowledge`), and book, reschedule, or cancel appointments with confirmation and PIN verification.
-- **Role-Based Access Control (RBAC)**:
-  - **Normal Users (`user`)**: Dashboard, New Chat, Conversations, Appointments, Knowledge Base, and Settings.
-  - **Administrators (`admin` via `ADMIN_EMAILS`)**: Additional access to **Intelligence** (`/app/intelligence`) and **Evolution Lab** (`/app/evolution`), enforced on both frontend routes and backend APIs (`403 Forbidden` for non-admin accounts).
 
 ---
 
@@ -65,7 +62,7 @@ FRIDAY/
 
 ### Step 1: Clone the Repository
 ```powershell
-git clone <your-repo-url>
+git clone https://github.com/mannatnandi2007/FRIDAY.git
 cd FRIDAY
 ```
 
@@ -113,9 +110,7 @@ cd FRIDAY
    FRONTEND_ORIGIN=http://localhost:3000
    BACKEND_PORT=8000
    APP_ENV=development
-   ADMIN_EMAILS=you@example.com
    ```
-   - `ADMIN_EMAILS` is an optional comma-separated list of emails granted `admin` role on the server (unlocking **Intelligence** and **Evolution Lab**).
 
 ### Step 3: Set Up the Frontend (`frontend/`)
 
