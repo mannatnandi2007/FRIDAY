@@ -11,7 +11,7 @@ from ...database import check_database_health
 router = APIRouter(prefix="/api", tags=["health"])
 
 
-@router.get("/health")
+@router.api_route("/health", methods=["GET", "HEAD"])
 def health_check() -> Dict[str, Any]:
     settings = get_settings()
     db_status = check_database_health()
