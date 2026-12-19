@@ -465,108 +465,200 @@ export function CommandCenterPage({
       }
     }
 
+    const SpeechCtor =
+      typeof window !== 'undefined'
+        ? (
+            window as unknown as {
+              SpeechRecognition?: new () => BrowserSpeechRecognition;
+              webkitSpeechRecognition?: new () => BrowserSpeechRecognition;
+            }
+          ).SpeechRecognition ||
+          (
+            window as unknown as {
+              webkitSpeechRecognition?: new () => BrowserSpeechRecognition;
+            }
+          ).webkitSpeechRecognition
+        : undefined;
+
+    const isMobileDevice =
+      typeof navigator !== 'undefined' &&
+      /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+
+    if (!SpeechCtor && (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia)) {
+      setOrbState('error');
+      setMicError('Voice input is not supported in this browser. Open in Chrome or Safari, or type below.');
+      return;
+    }
+
+    const attachRecognition = (skipStream: boolean) => {
+      if (!SpeechCtor) {
+        setMicError(
+          'Live speech-to-text is unavailable in this browser. Open in Chrome or Safari, or type your command below.',
+        );
+        return;
+      }
+
+      let latestInterim = '';
+      let submitted = false;
+      const recognition = new SpeechCtor();
+      recognition.lang = resolveSpeechLang(settings);
+      recognition.interimResults = true;
+      recognition.maxAlternatives = 1;
+      recognition.continuous = false;
+
+      if (skipStream) {
+        setMicActive(true);
+        setOrbState('listening');
+        let pulseTick = 0;
+        const pulse = () => {
+          pulseTick += 1;
+          setAudioLevel(0.28 + 0.22 * Math.abs(Math.sin(pulseTick * 0.14)));
+          rafRef.current = requestAnimationFrame(pulse);
+        };
+        rafRef.current = requestAnimationFrame(pulse);
+      }
+
+      recognition.onresult = (event) => {
+        let interim = '';
+        let finalText = '';
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          const res = event.results[i];
+          const txt = res[0]?.transcript || '';
+          if (res.isFinal) {
+            finalText += txt;
+          } else {
+            interim += txt;
+          }
+        }
+        latestInterim = interim;
+        setLiveInterim(interim);
+        if (interim.trim()) {
+          setAudioLevel(0.72);
+        }
+        if (finalText.trim() && !submitted) {
+          submitted = true;
+          latestInterim = '';
+          setLiveInterim('');
+          stopMicrophoneCapture();
+          if (authUser) {
+            chatApi
+              .transcribeVoice({
+                transcript: finalText.trim(),
+                language: settings.languagePreference,
+                session_id: sessionId,
+              })
+              .catch(() => {});
+          }
+          sendCommand(finalText.trim());
+        }
+      };
+
+      recognition.onerror = (event) => {
+        if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+          setMicError('Microphone permission was denied. Enable mic access in your phone browser settings.');
+          setOrbState('error');
+        } else if (event.error === 'audio-capture' && !skipStream) {
+          // Some devices forbid holding getUserMedia + SpeechRecognition simultaneously; retry with SpeechRecognition alone
+          stopMicrophoneCapture();
+          attachRecognition(true);
+          return;
+        } else if (event.error !== 'no-speech' && event.error !== 'aborted') {
+          setMicError(`Voice recognition error: ${event.error}`);
+          setOrbState('error');
+        }
+        stopMicrophoneCapture();
+      };
+
+      recognition.onend = () => {
+        const pending = latestInterim.trim();
+        stopMicrophoneCapture();
+        // Mobile browsers sometimes fire onend right after speech without emitting isFinal
+        if (pending && !submitted) {
+          submitted = true;
+          setLiveInterim('');
+          if (authUser) {
+            chatApi
+              .transcribeVoice({
+                transcript: pending,
+                language: settings.languagePreference,
+                session_id: sessionId,
+              })
+              .catch(() => {});
+          }
+          sendCommand(pending);
+        }
+      };
+
+      recognitionRef.current = recognition;
+      try {
+        recognition.start();
+      } catch {
+        stopMicrophoneCapture();
+        setOrbState('error');
+        setMicError('Could not start voice recognition. Tap to try again.');
+      }
+    };
+
+    // On mobile (Android/iOS), OS audio drivers grant exclusive mic access to SpeechRecognition,
+    // so holding an open getUserMedia stream blocks SpeechRecognition from capturing audio.
+    if (isMobileDevice && SpeechCtor) {
+      attachRecognition(true);
+      return;
+    }
+
     if (
       typeof navigator === 'undefined' ||
       !navigator.mediaDevices ||
       !navigator.mediaDevices.getUserMedia
     ) {
-      setOrbState('error');
-      setMicError('Microphone capture is not supported in this browser.');
+      if (SpeechCtor) {
+        attachRecognition(true);
+      } else {
+        setOrbState('error');
+        setMicError('Microphone capture is not supported in this browser.');
+      }
       return;
     }
 
     try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext })
+          .webkitAudioContext;
+      const audioCtx = AudioCtx ? new AudioCtx() : null;
+      if (audioCtx && audioCtx.state === 'suspended') {
+        audioCtx.resume().catch(() => {});
+      }
+
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       streamRef.current = stream;
-      const audioCtx = new AudioContext();
-      audioCtxRef.current = audioCtx;
-      const source = audioCtx.createMediaStreamSource(stream);
-      const analyser = audioCtx.createAnalyser();
-      analyser.fftSize = 64;
-      source.connect(analyser);
 
-      const dataArray = new Uint8Array(analyser.frequencyBinCount);
-      setMicActive(true);
-      setOrbState('listening');
+      if (audioCtx) {
+        audioCtxRef.current = audioCtx;
+        const source = audioCtx.createMediaStreamSource(stream);
+        const analyser = audioCtx.createAnalyser();
+        analyser.fftSize = 64;
+        source.connect(analyser);
 
-      const tick = () => {
-        analyser.getByteFrequencyData(dataArray);
-        const avg =
-          dataArray.reduce((acc, v) => acc + v, 0) / dataArray.length / 255;
-        setAudioLevel(Math.min(1, avg * 2.1));
-        setFrequencyData(new Uint8Array(dataArray));
+        const dataArray = new Uint8Array(analyser.frequencyBinCount);
+        setMicActive(true);
+        setOrbState('listening');
+
+        const tick = () => {
+          analyser.getByteFrequencyData(dataArray);
+          const avg =
+            dataArray.reduce((acc, v) => acc + v, 0) / dataArray.length / 255;
+          setAudioLevel(Math.min(1, avg * 2.1));
+          setFrequencyData(new Uint8Array(dataArray));
+          rafRef.current = requestAnimationFrame(tick);
+        };
         rafRef.current = requestAnimationFrame(tick);
-      };
-      rafRef.current = requestAnimationFrame(tick);
-
-      const SpeechCtor =
-        (
-          window as unknown as {
-            SpeechRecognition?: new () => BrowserSpeechRecognition;
-            webkitSpeechRecognition?: new () => BrowserSpeechRecognition;
-          }
-        ).SpeechRecognition ||
-        (
-          window as unknown as {
-            webkitSpeechRecognition?: new () => BrowserSpeechRecognition;
-          }
-        ).webkitSpeechRecognition;
-
-      if (SpeechCtor) {
-        const recognition = new SpeechCtor();
-        recognition.lang = resolveSpeechLang(settings);
-        recognition.interimResults = true;
-        recognition.maxAlternatives = 1;
-        recognition.continuous = false;
-
-        recognition.onresult = (event) => {
-          let interim = '';
-          let finalText = '';
-          for (let i = event.resultIndex; i < event.results.length; i++) {
-            const res = event.results[i];
-            const txt = res[0]?.transcript || '';
-            if (res.isFinal) {
-              finalText += txt;
-            } else {
-              interim += txt;
-            }
-          }
-          setLiveInterim(interim);
-          if (finalText.trim()) {
-            setLiveInterim('');
-            stopMicrophoneCapture();
-            if (authUser) {
-              chatApi
-                .transcribeVoice({
-                  transcript: finalText.trim(),
-                  language: settings.languagePreference,
-                  session_id: sessionId,
-                })
-                .catch(() => {});
-            }
-            sendCommand(finalText.trim());
-          }
-        };
-
-        recognition.onerror = (event) => {
-          if (event.error !== 'no-speech' && event.error !== 'aborted') {
-            setMicError(`Voice recognition error: ${event.error}`);
-            setOrbState('error');
-          }
-          stopMicrophoneCapture();
-        };
-
-        recognition.onend = () => {
-          stopMicrophoneCapture();
-        };
-
-        recognitionRef.current = recognition;
-        recognition.start();
       } else {
-        setMicError(
-          'Live speech-to-text is unavailable in this browser. Type your command below.',
-        );
+        setMicActive(true);
+        setOrbState('listening');
       }
+
+      attachRecognition(false);
     } catch (err) {
       setOrbState('error');
       setMicError(
